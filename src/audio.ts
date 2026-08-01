@@ -19,15 +19,15 @@ export type MusicTheme =
   | 'boss'
 
 export const MUSIC_FILES: Record<MusicTheme, { key: string; file: string; volume: number }> = {
-  lobby: { key: 'music_lobby', file: '/assets/music/lobby.ogg', volume: 0.4 },
-  gang: { key: 'music_gang', file: '/assets/music/gang.mp3', volume: 0.35 },
-  taman: { key: 'music_taman', file: '/assets/music/siang.mp3', volume: 0.35 },
-  rumah: { key: 'music_rumah', file: '/assets/music/siang.mp3', volume: 0.35 },
-  jalan: { key: 'music_jalan', file: '/assets/music/siang.mp3', volume: 0.35 },
-  polisi: { key: 'music_polisi', file: '/assets/music/siang.mp3', volume: 0.35 },
-  sarang: { key: 'music_sarang', file: '/assets/music/sarang.ogg', volume: 0.35 },
-  zombie: { key: 'music_zombie', file: '/assets/music/zombie.ogg', volume: 0.4 },
-  boss: { key: 'music_boss', file: '/assets/music/boss.ogg', volume: 0.45 },
+  lobby: { key: 'music_lobby', file: 'assets/music/lobby.ogg', volume: 0.4 },
+  gang: { key: 'music_gang', file: 'assets/music/gang.mp3', volume: 0.35 },
+  taman: { key: 'music_taman', file: 'assets/music/siang.mp3', volume: 0.35 },
+  rumah: { key: 'music_rumah', file: 'assets/music/siang.mp3', volume: 0.35 },
+  jalan: { key: 'music_jalan', file: 'assets/music/siang.mp3', volume: 0.35 },
+  polisi: { key: 'music_polisi', file: 'assets/music/siang.mp3', volume: 0.35 },
+  sarang: { key: 'music_sarang', file: 'assets/music/sarang.ogg', volume: 0.35 },
+  zombie: { key: 'music_zombie', file: 'assets/music/zombie.ogg', volume: 0.4 },
+  boss: { key: 'music_boss', file: 'assets/music/boss.ogg', volume: 0.45 },
 }
 
 // Map theme bab → music theme
