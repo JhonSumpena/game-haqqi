@@ -43,6 +43,8 @@ export class GameScene extends Phaser.Scene {
   private _animTimer = 0
   private onAttackBtnDown: (() => void) | null = null
   private onAttackBtnUp: (() => void) | null = null
+  // Scale factor UI: internal resolution 480x270 (mobile) vs 960x540 (desktop)
+  private uiScale = 1
 
   constructor() {
     super('Game')
@@ -62,6 +64,7 @@ export class GameScene extends Phaser.Scene {
     this.hpTexts = []
 
     const location = LOCATIONS[this.chapter]
+    this.uiScale = this.scale.width / 960
     this.buildMap(location.theme)
 
     // Musik bab sesuai tema
@@ -387,15 +390,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   private createJoystick() {
-    const baseX = 110
-    const baseY = this.scale.height - 110
-    this.joystickBase = this.add.circle(baseX, baseY, 55, 0xffffff, 0.15).setScrollFactor(0).setDepth(100)
+    const s = this.uiScale
+    const baseX = 110 * s
+    const baseY = this.scale.height - 110 * s
+    this.joystickBase = this.add.circle(baseX, baseY, 55 * s, 0xffffff, 0.15).setScrollFactor(0).setDepth(100)
     this.joystickBase.setStrokeStyle(2, 0xffffff, 0.4)
-    this.joystickKnob = this.add.circle(baseX, baseY, 24, 0xffffff, 0.4).setScrollFactor(0).setDepth(101)
+    this.joystickKnob = this.add.circle(baseX, baseY, 24 * s, 0xffffff, 0.4).setScrollFactor(0).setDepth(101)
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       const d = Phaser.Math.Distance.Between(pointer.x, pointer.y, this.joystickBase.x, this.joystickBase.y)
-      if (d < 80) {
+      if (d < 80 * s) {
         this.joystickActive = true
         this.joystickPointerId = pointer.id
       }
@@ -406,7 +410,7 @@ export class GameScene extends Phaser.Scene {
       const dx = pointer.x - this.joystickBase.x
       const dy = pointer.y - this.joystickBase.y
       const len = Math.sqrt(dx * dx + dy * dy)
-      const max = 50
+      const max = 50 * s
       const clamped = Math.min(len, max)
       const nx = len > 0 ? (dx / len) * clamped : 0
       const ny = len > 0 ? (dy / len) * clamped : 0

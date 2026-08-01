@@ -8,6 +8,15 @@ import { PuzzleScene } from './scenes/PuzzleScene'
 import { GameOverScene } from './scenes/GameOverScene'
 import { WinScene } from './scenes/WinScene'
 
+// Deteksi mobile: internal resolution lebih kecil → pas di-scale ke layar HP,
+// semua font/karakter otomatis 2x lebih gede (ga kecil-kecil lagi)
+const isMobile =
+  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 0 && window.innerWidth < 1024)
+
+const VIEW_W = isMobile ? 480 : 960
+const VIEW_H = isMobile ? 270 : 540
+
 // Konfigurasi skala: support desktop + tablet + HP
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -16,8 +25,8 @@ const config: Phaser.Types.Core.GameConfig = {
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
-    width: 960,
-    height: 540,
+    width: VIEW_W,
+    height: VIEW_H,
   },
   physics: {
     default: 'arcade',
