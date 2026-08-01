@@ -3,13 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="description" content="Petualangan Haqi, Shaka & Nafis melawan zombie di Jakarta. Game 2D RPG roguelike!" />
     <meta name="theme-color" content="#1a1a2e" />
     <title>Haqi & Teman Melawan Zombie — Petualangan Jakarta</title>
   </head>
   <body>
     <div id="app"></div>
+    <!-- Overlay portrait: minta putar HP biar game fullscreen landscape -->
+    <div id="rotate-overlay">
+      <div class="rotate-box">
+        <div class="phone-icon">📱</div>
+        <h2>Putar HP-mu</h2>
+        <p>Game ini main landscape — miringkan HP biar fullscreen!</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

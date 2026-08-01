@@ -20,11 +20,12 @@ body {
 }
 
 #app {
-  width: 100%;
-  height: 100%;
+  position: fixed;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: #0f0f1a;
 }
 
 #app canvas {
@@ -33,4 +34,57 @@ body {
   max-height: 100vh;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+}
+
+/* Overlay portrait: muncul kalau layar lebih tinggi dari lebar */
+#rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: linear-gradient(160deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #fff;
+  padding: 24px;
+}
+
+#rotate-overlay .rotate-box {
+  animation: rotate-hint 1.6s ease-in-out infinite;
+}
+
+#rotate-overlay .phone-icon {
+  font-size: 64px;
+  margin-bottom: 16px;
+}
+
+#rotate-overlay h2 {
+  font-size: 28px;
+  font-weight: 800;
+  margin-bottom: 8px;
+  color: #ffd93d;
+}
+
+#rotate-overlay p {
+  font-size: 16px;
+  color: #a8b2c8;
+  max-width: 280px;
+  margin: 0 auto;
+  line-height: 1.5;
+}
+
+@keyframes rotate-hint {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(90deg); }
+}
+
+/* Mode portrait → tampilkan overlay, sembunyikan game */
+@media (orientation: portrait) {
+  #rotate-overlay {
+    display: flex;
+  }
+  #app {
+    visibility: hidden;
+  }
 }
