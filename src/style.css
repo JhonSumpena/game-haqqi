@@ -80,11 +80,55 @@ body {
 }
 
 /* Mode portrait → tampilkan overlay, sembunyikan game */
+/* body.portrait di-set via JS (main.ts) — lebih reliable dari CSS media query di webview */
+body.portrait #rotate-overlay {
+  display: flex;
+}
+body.portrait #app {
+  visibility: hidden;
+}
+
+/* Fallback CSS media query (browser yang ga support JS class) */
 @media (orientation: portrait) {
-  #rotate-overlay {
+  body:not(.js-orientation) #rotate-overlay {
     display: flex;
   }
-  #app {
+  body:not(.js-orientation) #app {
     visibility: hidden;
+  }
+}
+
+/* ===== Tombol Attack (mobile touch) ===== */
+#attack-btn {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 217, 61, 0.7);
+  background: radial-gradient(circle at 30% 30%, rgba(255, 107, 107, 0.85), rgba(200, 30, 30, 0.75));
+  color: #fff;
+  font-size: 36px;
+  font-weight: 800;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  box-shadow: 0 4px 20px rgba(255, 60, 60, 0.4);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#attack-btn:active {
+  transform: scale(0.9);
+  background: radial-gradient(circle at 30% 30%, rgba(255, 140, 140, 0.95), rgba(230, 50, 50, 0.9));
+}
+
+/* Tampilkan tombol attack hanya saat touch device */
+@media (pointer: coarse) {
+  #attack-btn {
+    display: flex;
   }
 }

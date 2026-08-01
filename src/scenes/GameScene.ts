@@ -41,6 +41,8 @@ export class GameScene extends Phaser.Scene {
   private items: Phaser.GameObjects.Image[] = []
   private currentMusic: MusicTheme | null = null
   private _animTimer = 0
+  private onAttackBtnDown: (() => void) | null = null
+  private onAttackBtnUp: (() => void) | null = null
 
   constructor() {
     super('Game')
@@ -117,6 +119,9 @@ export class GameScene extends Phaser.Scene {
 
     // Virtual joystick (mobile/tablet)
     this.createJoystick()
+
+    // Tombol attack mobile (DOM button, muncul di touch device)
+    this.setupAttackButton()
 
     // Colliders
     this.physics.add.collider(this.heroes, this.wallsLayer!)
@@ -418,6 +423,20 @@ export class GameScene extends Phaser.Scene {
       this.moveVec.y = 0
       this.joystickKnob.setPosition(this.joystickBase.x, this.joystickBase.y)
     })
+  }
+
+  private setupAttackButton() {
+    const btn = document.getElementById('attack-btn')
+    if (!btn) return
+    const onDown = () => {
+      btn.classList.add('pressed')
+      this.attack()
+    }
+    const onUp = () => btn.classList.remove('pressed')
+    this.onAttackBtnDown = onDown
+    this.onAttackBtnUp = onUp
+    btn.addEventListener('pointerdown', onDown)
+    btn.addEventListener('pointerup', onUp)
   }
 
   private spawnZombies(chapter: number) {
@@ -770,5 +789,11 @@ export class GameScene extends Phaser.Scene {
 
   shutdown() {
     MusicManager.stop(this)
+    // Bersihin event listener tombol attack (biar ga dobel pas scene restart)
+    const btn = document.getElementById('attack-btn')
+    if (btn && this.onAttackBtnDown && this.onAttackBtnUp) {
+      btn.removeEventListener('pointerdown', this.onAttackBtnDown)
+      btn.removeEventListener('pointerup', this.onAttackBtnUp)
+    }
   }
 }

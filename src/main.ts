@@ -35,3 +35,12 @@ const config: Phaser.Types.Core.GameConfig = {
 }
 
 new Phaser.Game(config)
+
+// Deteksi orientasi via JS (lebih reliable dari CSS media query di webview HP)
+document.body.classList.add('js-orientation')
+const applyOrientation = () => {
+  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth)
+}
+applyOrientation()
+window.addEventListener('resize', applyOrientation)
+window.addEventListener('orientationchange', applyOrientation)
