@@ -22,6 +22,47 @@ export const WEAPONS: Record<string, Weapon> = {
   bat: { id: 'bat', name: 'Stik Bisbol', damage: 3, range: 64, color: 0xc0392b },
 }
 
+// Armor — kurangi damage zombie masuk (reduction = % dikurangi, min 1)
+export interface Armor {
+  id: string
+  name: string
+  reduction: number
+  color: number
+  price: number
+}
+
+export const ARMORS: Armor[] = [
+  { id: 'none', name: 'Tanpa Armor', reduction: 0, color: 0x888888, price: 0 },
+  { id: 'rompi', name: 'Rompi Polisi', reduction: 0.25, color: 0x2c3e6b, price: 30 },
+  { id: 'jaket', name: 'Jaket Kulit', reduction: 0.4, color: 0x5a3a2a, price: 60 },
+  { id: 'besi', name: 'Baju Zirah', reduction: 0.55, color: 0x9aa5b1, price: 120 },
+]
+
+// Kosmetik superhero — ubah tampilan hero (digambar procedural, aman copyright)
+export interface Cosmetic {
+  id: string
+  name: string
+  price: number
+  shirt: string
+  pants: string
+  cape?: string
+  helmet?: string
+  mask?: string
+  emblem?: string
+}
+
+export const COSMETICS: Cosmetic[] = [
+  { id: 'super', name: 'Kostum Merah-Biru', price: 40, shirt: '#1e3a8a', pants: '#c0392b', cape: '#c0392b', emblem: '#f1c40f' },
+  { id: 'bat', name: 'Ksatria Malam', price: 40, shirt: '#1a1a2e', pants: '#2c2c3e', cape: '#2c2c3e', mask: '#111111' },
+  { id: 'spider', name: 'Laba-laba Merah', price: 50, shirt: '#c0392b', pants: '#1a3a8a', mask: '#c0392b' },
+  { id: 'iron', name: 'Baju Besi Emas', price: 60, shirt: '#b8860b', pants: '#8b0000', helmet: '#b8860b' },
+  { id: 'captain', name: 'Kapten Bintang', price: 50, shirt: '#1e3a8a', pants: '#2c2c3e', emblem: '#f1c40f', mask: '#1e3a8a' },
+  { id: 'ninja', name: 'Ninja Bayangan', price: 40, shirt: '#222222', pants: '#333333', mask: '#111111' },
+]
+
+// XP curve: level 1→2 butuh 20, 9→10 butuh 180
+export const LEVEL_XP = (level: number) => level * 20
+
 // Karakter
 export interface Hero {
   id: string
@@ -64,11 +105,20 @@ export const LOCATIONS: ChapterLocation[] = [
 ]
 
 // Save data
+// Field baru (xp/level/gold/armor/cosmetic/ownedCosmetics) optional —
+// save lama ga punya, GameScene kasih default
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export interface SaveData {
   chapter: number
   weaponId: string
   hp: number
   unlockedHeroes: string[]
+  xp?: number
+  level?: number
+  gold?: number
+  armorId?: string
+  cosmeticId?: string
+  ownedCosmetics?: string[]
 }
 
 export const SAVE_KEY = 'haqi_game_save_v1'

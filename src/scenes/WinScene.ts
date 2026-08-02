@@ -17,7 +17,7 @@ export class WinScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.25, '🎉 SELAMAT! 🎉', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.17, 0.08)}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
@@ -27,7 +27,7 @@ export class WinScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.42, 'Haqi, Nafis & Shaka berhasil selamat!\nZombie raja dikalahkan, Shaka bebas!', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.065, 0.034)}px`,
         color: '#e8e8f0',
         align: 'center',
@@ -37,7 +37,7 @@ export class WinScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.58, 'Kalian PEMBERANI! 💪', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.085, 0.042)}px`,
         color: '#2ecc71',
       })
@@ -45,7 +45,7 @@ export class WinScene extends Phaser.Scene {
 
     const playBtn = this.add
       .text(width / 2, height * 0.72, '🔄 MAIN LAGI', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.075, 0.038)}px`,
         color: '#1a1a2e',
         backgroundColor: '#ffd93d',

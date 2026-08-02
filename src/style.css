@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap');
 
 * {
   margin: 0;
@@ -12,7 +12,7 @@ body {
   height: 100%;
   overflow: hidden;
   background: #0f0f1a;
-  font-family: 'Baloo 2', 'Comic Sans MS', cursive;
+  font-family: 'Pixelify Sans', 'Comic Sans MS', cursive;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
@@ -89,4 +89,76 @@ body {
   #attack-btn {
     display: flex;
   }
+}
+
+/* ===== Shop Panel (Toko Bang Ape) ===== */
+#shop-box {
+  font-family: 'Pixelify Sans', sans-serif;
+  background: #14142a;
+  border: 2px solid #ffd93d;
+  border-radius: 16px;
+  padding: 20px;
+  max-width: 92vw;
+  max-height: 86vh;
+  overflow-y: auto;
+  color: #fff;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+
+.shop-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.shop-row:hover {
+  background: rgba(255, 217, 61, 0.12);
+}
+
+.shop-emoji {
+  font-size: 26px;
+  min-width: 38px;
+  text-align: center;
+}
+
+.shop-info {
+  flex: 1;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.shop-info small {
+  color: #9a9ab0;
+  font-size: 12px;
+}
+
+.shop-price {
+  color: #ffd93d;
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+#shop-close {
+  margin-top: 14px;
+  width: 100%;
+  padding: 12px;
+  background: #e74c3c;
+  border: none;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  font-family: 'Pixelify Sans', sans-serif;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+#shop-close:hover {
+  background: #c0392b;
+  transform: scale(0.98);
 }

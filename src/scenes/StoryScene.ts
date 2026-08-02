@@ -127,10 +127,10 @@ export class StoryScene extends Phaser.Scene {
     bg.fillRect(0, 0, width, height)
 
     // Judul bab — fit-to-width biar ga kepotong ("Bab 7: Menuju Sarang Zombie" panjang)
-    const titleSize = fitFont(chapter.title, fs(0.12, 0.058), '"Comic Sans MS", cursive', width * 0.9)
+    const titleSize = fitFont(chapter.title, fs(0.12, 0.058), 'Pixelify Sans', width * 0.9)
     this.add
       .text(width / 2, height * 0.15, chapter.title, {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${titleSize}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
@@ -140,7 +140,7 @@ export class StoryScene extends Phaser.Scene {
 
     this.storyText = this.add
       .text(width / 2, height * 0.55, '', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.072, 0.038)}px`,
         color: '#e8e8f0',
         align: 'center',
@@ -150,7 +150,7 @@ export class StoryScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.88, 'KLIK / TEKAN SPASI untuk lanjut ▶', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.05, 0.025)}px`,
         color: '#a8dadc',
       })

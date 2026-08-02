@@ -1,10 +1,13 @@
 import Phaser from 'phaser'
-import { TILE_SIZE, DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, loadSave, saveGame } from '../config'
+import { TILE_SIZE, DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, ARMORS, loadSave, saveGame } from '../config'
+import type { SaveData } from '../config'
 import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS, LABELS, SPAWN_POINT, EXIT_POINT } from '../maps/jagakarsa_layout'
 import { MusicManager, CHAPTER_MUSIC } from '../audio'
 import type { MusicTheme } from '../audio'
-import { spawnItems } from '../items'
+import { spawnItems, dropCoins } from '../items'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
+import { SHOP_ITEMS, buyItem, isOwned, canAfford } from '../shop'
+import { levelFromXp, xpForLevel, statBonus } from '../progression'
 
 interface ZombieObj extends Phaser.Physics.Arcade.Sprite {
   hp: number
@@ -12,6 +15,8 @@ interface ZombieObj extends Phaser.Physics.Arcade.Sprite {
   speed: number
   damage: number
   isBoss?: boolean
+  xp?: number
+  gold?: number
 }
 
 interface HeroObj extends Phaser.Physics.Arcade.Sprite {
@@ -35,6 +40,8 @@ interface ZombieType {
   bodySize: number
   barW: number // lebar HP bar
   color: number // warna tint dasar
+  xp: number // XP kasih pas mati
+  gold: [number, number] // range gold drop
 }
 
 const ZOMBIE_TYPES: ZombieType[] = [
@@ -49,6 +56,8 @@ const ZOMBIE_TYPES: ZombieType[] = [
     bodySize: 26,
     barW: 26,
     color: 0x9ad0a5,
+    xp: 8,
+    gold: [1, 2],
   },
   {
     key: 'zombie_runner',
@@ -61,6 +70,8 @@ const ZOMBIE_TYPES: ZombieType[] = [
     bodySize: 24,
     barW: 22,
     color: 0xb8d8b0,
+    xp: 10,
+    gold: [1, 2],
   },
   {
     key: 'zombie_brute',
@@ -73,6 +84,8 @@ const ZOMBIE_TYPES: ZombieType[] = [
     bodySize: 34,
     barW: 40,
     color: 0x8fb08f,
+    xp: 60,
+    gold: [10, 15],
   },
 ]
 
@@ -94,6 +107,7 @@ export class GameScene extends Phaser.Scene {
   private exitZone!: Phaser.GameObjects.Zone
   private weaponKey!: string
   private gameWon = false
+  private lastAttackTime = 0
   private items: Phaser.GameObjects.Image[] = []
   private currentMusic: MusicTheme | null = null
   private _animTimer = 0
@@ -112,7 +126,20 @@ export class GameScene extends Phaser.Scene {
   private lightGlow!: Phaser.GameObjects.Image
   // HUD panel kiri atas (ala Pocket Rogues)
   private hudHpBar!: Phaser.GameObjects.Graphics
+  private hudXpBar!: Phaser.GameObjects.Graphics
   private hudBar = { x: 0, y: 0, w: 0, h: 0 }
+  // Progresi RPG
+  private xp = 0
+  private level = 1
+  private gold = 0
+  private armorId = 'none'
+  private cosmeticId = 'none'
+  private ownedCosmetics: string[] = []
+  private coins: Phaser.Physics.Arcade.Image[] = []
+  private shopNpc: Phaser.Physics.Arcade.Sprite | null = null
+  private shopOpen = false
+  private shopNear = false // player dalam radius NPC (anti reopen instan)
+  private shopCooldown = 0 // timestamp anti re-open setelah close
 
   constructor() {
     super('Game')
@@ -130,12 +157,23 @@ export class GameScene extends Phaser.Scene {
 
     this.weaponKey = save?.weaponId ?? 'stick'
     this.gameWon = false
+    // Progresi RPG — save lama ga punya field, kasih default
+    this.xp = save?.xp ?? 0
+    this.level = save?.level ?? 1
+    this.gold = save?.gold ?? 0
+    this.armorId = save?.armorId ?? 'none'
+    this.cosmeticId = save?.cosmeticId ?? 'none'
+    this.ownedCosmetics = save?.ownedCosmetics ?? []
+    // Level dari total XP bisa beda sama save lama — sync
+    const computed = levelFromXp(this.xp)
+    if (computed > this.level) this.level = computed
 
     // Cleanup heroes dari run sebelumnya
     this.heroes = []
     this.zombies = []
     this.hpTexts = []
     this.zombieBars = []
+    this.coins = []
 
     const location = LOCATIONS[this.chapter]
     const cssH = this.scale.displaySize.height || 1
@@ -150,6 +188,13 @@ export class GameScene extends Phaser.Scene {
     // Spawn player
     const mainHero = HEROES[0] // Haqi selalu main
     this.player = this.createHero(mainHero, this.spawnPoint.x, this.spawnPoint.y)
+    // Level bonus: HP & damage tambahan dari level
+    if (this.level > 1) {
+      const bonus = statBonus(this.level)
+      this.player.maxHp += bonus.hp
+      this.player.hp = this.player.maxHp
+      this.player.damage += bonus.damage
+    }
     this.heroes.push(this.player)
 
     // Party member: Nafis dari bab 3, Shaka dari bab 7
@@ -170,7 +215,7 @@ export class GameScene extends Phaser.Scene {
     const goalLabel = location.goal ?? 'PINTU KELUAR'
     this.add
       .text(this.exitPoint.x, this.exitPoint.y - 30, `${goalLabel} ➜`, {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: '13px',
         color: '#ffd93d',
         backgroundColor: 'rgba(0,0,0,0.6)',
@@ -181,7 +226,7 @@ export class GameScene extends Phaser.Scene {
     // Panah penunjuk exit (HUD, selalu kelihatan)
     this.exitArrow = this.add
       .text(0, 0, '➜', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${this.fs(0.12, 0.06)}px`,
         color: '#ffd93d',
         stroke: '#000000',
@@ -216,6 +261,9 @@ export class GameScene extends Phaser.Scene {
 
     // Item healing jalanan Jakarta (5-8 per bab, random di road)
     this.items = spawnItems(this, 7 + Math.floor(Math.random() * 4), this.spawnPoint, this.exitPoint)
+
+    // Shop NPC — kakek pedagang di road dekat spawn (jauh dari exit)
+    this.spawnShopNpc()
 
     // UI
     this.updateHpUI()
@@ -400,7 +448,7 @@ export class GameScene extends Phaser.Scene {
         // Papan nama warung
         this.add.rectangle(px + pw / 2, py + ph * 0.82, Math.min(46, pw - 10), 10, 0x2a2c30, 1).setDepth(1.4)
         this.add
-          .text(px + pw / 2, py + ph * 0.82, 'WARUNG', { fontFamily: 'sans-serif', fontSize: '8px', color: '#ffffff' })
+          .text(px + pw / 2, py + ph * 0.82, 'WARUNG', { fontFamily: '"Pixelify Sans", sans-serif', fontSize: '8px', color: '#ffffff' })
           .setOrigin(0.5)
           .setDepth(1.5)
       } else if (type === 'sekolah') {
@@ -411,7 +459,7 @@ export class GameScene extends Phaser.Scene {
         // Plang sekolah
         this.add.rectangle(px + pw / 2, py + ph * 0.85, Math.min(80, pw - 14), 12, 0x1a5d8c, 1).setDepth(1.4)
         this.add
-          .text(px + pw / 2, py + ph * 0.85, 'SEKOLAH', { fontFamily: 'sans-serif', fontSize: '9px', color: '#ffffff' })
+          .text(px + pw / 2, py + ph * 0.85, 'SEKOLAH', { fontFamily: '"Pixelify Sans", sans-serif', fontSize: '9px', color: '#ffffff' })
           .setOrigin(0.5)
           .setDepth(1.5)
       } else if (type === 'masjid') {
@@ -428,7 +476,7 @@ export class GameScene extends Phaser.Scene {
         // Papan neon berkedip + pintu kaca
         this.add.rectangle(px + pw / 2, py + ph * 0.72, Math.min(50, pw - 12), 10, 0x111122, 1).setDepth(1.4)
         const neon = this.add
-          .text(px + pw / 2, py + ph * 0.72, 'TOKO', { fontFamily: 'sans-serif', fontSize: '9px', color: '#ff6bd6' })
+          .text(px + pw / 2, py + ph * 0.72, 'TOKO', { fontFamily: '"Pixelify Sans", sans-serif', fontSize: '9px', color: '#ff6bd6' })
           .setOrigin(0.5)
           .setDepth(1.5)
         this.tweens.add({ targets: neon, alpha: 0.4, duration: 800, yoyo: true, repeat: -1 })
@@ -497,7 +545,7 @@ export class GameScene extends Phaser.Scene {
     LABELS.forEach((l) => {
       this.add
         .text(l.x * DISPLAY_TILE + DISPLAY_TILE / 2, l.y * DISPLAY_TILE + DISPLAY_TILE / 2, l.text, {
-          fontFamily: 'sans-serif',
+          fontFamily: '"Pixelify Sans", sans-serif',
           fontSize: '11px',
           color: '#ffffff',
           stroke: '#000000',
@@ -599,7 +647,7 @@ export class GameScene extends Phaser.Scene {
       this.add.text(px, py - 4, p.icon, { fontSize: '26px' }).setOrigin(0.5).setDepth(4.5)
       this.add
         .text(px, py + 20, p.label, {
-          fontFamily: 'sans-serif',
+          fontFamily: '"Pixelify Sans", sans-serif',
           fontSize: `${this.fs(0.032, 0.017)}px`,
           color: p.color,
           stroke: '#000000',
@@ -654,25 +702,30 @@ export class GameScene extends Phaser.Scene {
         q.push(nid)
       }
     }
-    // Kandidat: road di tepi map (3 tile terluar), jarak manhattan > 15 dari spawn
-    const candidates: { x: number; y: number; d: number }[] = []
+    // Kandidat: road di tepi map (3 tile terluar), jarak manhattan > 15 dari spawn,
+    // dikelompokkan per arah tepi biar exit beneran random (bukan selalu pojok kanan atas)
+    const edges: { x: number; y: number }[][] = [[], [], [], []] // 0=atas,1=bawah,2=kiri,3=kanan
     for (const [id, d] of dist) {
       const x = id % cols
       const y = Math.floor(id / cols)
-      if (x < 3 || y < 3 || x > cols - 4 || y > rows - 4) {
-        if (d > 15) candidates.push({ x, y, d })
-      }
+      if (d <= 15) continue
+      if (y < 3) edges[0].push({ x, y })
+      else if (y > rows - 4) edges[1].push({ x, y })
+      else if (x < 3) edges[2].push({ x, y })
+      else if (x > cols - 4) edges[3].push({ x, y })
     }
-    if (!candidates.length) return { x: EXIT_POINT.x, y: EXIT_POINT.y }
-    candidates.sort((a, b) => b.d - a.d)
-    // Acak dari 4 kandidat terjauh — tiap bab beda, tapi selalu jauh & reachable
-    const top = candidates.slice(0, Math.min(candidates.length, 4))
-    const pick = top[Math.floor(Math.random() * top.length)]
+    // Pilih arah tepi yang punya kandidat, lalu kandidat acak di dalamnya
+    const valid = edges.filter((e) => e.length > 0)
+    if (!valid.length) return { x: EXIT_POINT.x, y: EXIT_POINT.y }
+    const edge = valid[Math.floor(Math.random() * valid.length)]
+    const pick = edge[Math.floor(Math.random() * edge.length)]
     return { x: pick.x, y: pick.y }
   }
 
   private createHero(heroDef: (typeof HEROES)[number], x: number, y: number) {
-    const spr = this.physics.add.sprite(x, y, `hero_${heroDef.id}`) as HeroObj
+    // Texture: kalo ada kosmetik ter-equip & texture ada → pakai costume
+    const cosKey = this.cosmeticId !== 'none' ? `hero_${heroDef.id}_${this.cosmeticId}` : `hero_${heroDef.id}`
+    const spr = this.physics.add.sprite(x, y, this.textures.exists(cosKey) ? cosKey : `hero_${heroDef.id}`) as HeroObj
     spr.setScale(DISPLAY_TILE / 24)
     spr.setCollideWorldBounds(true)
     spr.setDepth(10)
@@ -688,7 +741,7 @@ export class GameScene extends Phaser.Scene {
     // Name label
     const nameText = this.add
       .text(x, y - DISPLAY_TILE, heroDef.name, {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${this.fs(0.036, 0.018)}px`,
         color: '#ffffff',
         stroke: '#000000',
@@ -703,8 +756,219 @@ export class GameScene extends Phaser.Scene {
     this.hpTexts.push(hpBar)
     spr.setData('hpBar', hpBar)
     spr.setData('maxHp', heroDef.hp)
+    spr.setData('baseMaxHp', heroDef.hp)
+    spr.setData('baseDamage', heroDef.damage)
 
     return spr
+  }
+
+  // Shop NPC — kakek pedagang di road tile dekat spawn, jauh dari exit
+  private spawnShopNpc() {
+    const spawnTx = Math.floor(this.spawnPoint.x / DISPLAY_TILE)
+    const spawnTy = Math.floor(this.spawnPoint.y / DISPLAY_TILE)
+    const exitTx = Math.floor(this.exitPoint.x / DISPLAY_TILE)
+    const exitTy = Math.floor(this.exitPoint.y / DISPLAY_TILE)
+    const candidates: { tx: number; ty: number }[] = []
+    for (let ty = 2; ty < MAP_ROWS - 2; ty++) {
+      for (let tx = 2; tx < MAP_COLS - 2; tx++) {
+        if (!this.isRoadTile(tx, ty)) continue
+        const dS = Math.abs(tx - spawnTx) + Math.abs(ty - spawnTy)
+        const dE = Math.abs(tx - exitTx) + Math.abs(ty - exitTy)
+        if (dS >= 3 && dS <= 10 && dE > 10) candidates.push({ tx, ty })
+      }
+    }
+    if (candidates.length === 0) return
+    const c = candidates[Math.floor(Math.random() * candidates.length)]
+    const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
+    const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
+    const npc = this.physics.add.sprite(x, y, 'npc_kakek')
+    npc.setScale(DISPLAY_TILE / 24)
+    npc.setDepth(9)
+    npc.setImmovable(true)
+    npc.setCollideWorldBounds(true)
+    ;(npc.body as Phaser.Physics.Arcade.Body).setSize(26, 26)
+    npc.setVelocity(0, 0)
+    npc.setData('isNpc', true)
+    // Bob idle — animasi napas
+    this.tweens.add({
+      targets: npc,
+      scale: (DISPLAY_TILE / 24) * 1.03,
+      duration: 600,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    })
+    // Label TOKO
+    this.add
+      .text(x, y - DISPLAY_TILE, '🛒 TOKO', {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${this.fs(0.034, 0.017)}px`,
+        color: '#ffd93d',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(60)
+    this.shopNpc = npc
+  }
+
+  // Buka panel shop (DOM overlay)
+  private openShop() {
+    if (this.shopOpen) return
+    this.shopOpen = true
+    const panel = document.createElement('div')
+    panel.id = 'shop-panel'
+    panel.style.cssText = `
+      position: fixed; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.7);
+    `
+    const gold = this.gold
+    const save = this.buildSave()
+    const rows = SHOP_ITEMS.map((it) => {
+      const owned = isOwned(it, save)
+      const afford = canAfford(it, gold)
+      const disabled = owned || !afford
+      return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
+        <span class="shop-emoji">${it.emoji}</span>
+        <span class="shop-info"><b>${it.name}</b><br/><small>${it.desc}</small></span>
+        <span class="shop-price">${owned ? '✔ DIMILIKI' : `💰 ${it.price}`}</span>
+      </div>`
+    }).join('')
+    panel.innerHTML = `
+      <div id="shop-box">
+        <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">🛒 Toko Bang Ape</h2>
+        <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Level ${this.level} • 💰 ${gold}</div>
+        ${rows}
+        <button id="shop-close">TUTUP</button>
+      </div>
+    `
+    document.body.appendChild(panel)
+
+    panel.querySelectorAll('.shop-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.getAttribute('data-id')!
+        const item = SHOP_ITEMS.find((i) => i.id === id)
+        if (!item) return
+        const res = buyItem(item, this.buildSave())
+        if (!res.ok) {
+          this.sound.play('error')
+          return
+        }
+        // Apply hasil beli
+        this.applyBuy(item, res.save)
+        this.sound.play('pickup')
+        this.closeShop()
+      })
+    })
+    panel.querySelector('#shop-close')!.addEventListener('click', () => this.closeShop())
+  }
+
+  private closeShop() {
+    this.shopOpen = false
+    this.shopCooldown = this.time.now + 600 // anti reopen instan saat masih deket NPC
+    const panel = document.getElementById('shop-panel')
+    if (panel) panel.remove()
+  }
+
+  // Apply hasil beli ke state + hero
+  private applyBuy(item: (typeof SHOP_ITEMS)[number], save: SaveData) {
+    this.gold = save.gold ?? this.gold
+    if (item.type === 'weapon') {
+      this.weaponKey = item.value
+      this.equipWeaponVisual()
+    } else if (item.type === 'armor') {
+      this.armorId = item.value
+    } else if (item.type === 'cosmetic') {
+      this.ownedCosmetics = save.ownedCosmetics ?? []
+      this.cosmeticId = item.value
+      this.applyCosmeticToHeroes()
+    } else if (item.type === 'food') {
+      const heal = parseInt(item.value, 10) || 0
+      this.heroes.forEach((h) => {
+        h.hp = Math.min(h.maxHp, h.hp + heal)
+      })
+      this.updateHpUI()
+    }
+    this.persistSave()
+  }
+
+  // Ganti texture semua hero ke kosmetik (frame & scale dipertahankan)
+  private applyCosmeticToHeroes() {
+    this.heroes.forEach((h) => {
+      const key = `hero_${h.heroId}_${this.cosmeticId}`
+      if (!this.textures.exists(key)) return
+      const frame = h.anims.currentFrame?.index ?? h.frame
+      h.setTexture(key)
+      h.setFrame(frame)
+    })
+  }
+
+  private equipWeaponVisual() {
+    // HUD weapon icon di-redraw pas updateHudHp
+    this.updateHudHp()
+  }
+
+  // Build save dari state sekarang
+  private buildSave(): SaveData {
+    return {
+      chapter: this.chapter,
+      weaponId: this.weaponKey,
+      hp: this.player.hp,
+      unlockedHeroes: HEROES.filter((h) => h.unlockedChapter <= this.chapter).map((h) => h.id),
+      xp: this.xp,
+      level: this.level,
+      gold: this.gold,
+      armorId: this.armorId,
+      cosmeticId: this.cosmeticId,
+      ownedCosmetics: this.ownedCosmetics,
+    }
+  }
+
+  private persistSave() {
+    saveGame(this.buildSave())
+  }
+
+  // XP + levelup
+  private addXp(amount: number) {
+    this.xp += amount
+    const newLevel = levelFromXp(this.xp)
+    if (newLevel > this.level) {
+      this.level = newLevel
+      // Level up: restore penuh + stat naik
+      const bonus = statBonus(newLevel)
+      this.heroes.forEach((h) => {
+        h.maxHp = (h.getData('baseMaxHp') as number) + bonus.hp
+        h.hp = h.maxHp
+        h.damage = (h.getData('baseDamage') as number) + bonus.damage
+      })
+      this.updateHpUI()
+      // Efek: burst kuning + teks + suara
+      const ft = this.add
+        .text(this.player.x, this.player.y - 40, `LEVEL UP! Lv.${newLevel} 💪`, {
+          fontFamily: '"Pixelify Sans", sans-serif',
+          fontSize: `${this.fs(0.06, 0.03)}px`,
+          color: '#ffd93d',
+          stroke: '#000000',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+        .setDepth(70)
+      this.tweens.add({ targets: ft, y: ft.y - 40, alpha: 0, duration: 1200, onComplete: () => ft.destroy() })
+      for (let i = 0; i < 10; i++) {
+        const p = this.add.circle(this.player.x, this.player.y, 3, 0xffd93d, 1).setDepth(70)
+        this.tweens.add({
+          targets: p,
+          x: p.x + Phaser.Math.Between(-40, 40),
+          y: p.y + Phaser.Math.Between(-40, 40),
+          alpha: 0,
+          scale: 0.3,
+          duration: 600,
+          onComplete: () => p.destroy(),
+        })
+      }
+      this.sound.play('levelup')
+    }
   }
 
   // Lighting ala Pocket Rogues: vignette gelap pinggir layar, terang di player (radial gradient)
@@ -733,8 +997,8 @@ export class GameScene extends Phaser.Scene {
     const s = this.uiScale
     const x = 10 * s
     const y = 10 * s
-    const panelW = 178 * s
-    const panelH = 62 * s
+    const panelW = 190 * s
+    const panelH = 82 * s
 
     // Panel gelap rounded + border tipis
     const panel = this.add.graphics().setScrollFactor(0).setDepth(95)
@@ -773,7 +1037,7 @@ export class GameScene extends Phaser.Scene {
 
     this.add
       .text(iconX + iconS + 8 * s, iconY + 1 * s, weapon.name, {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${13 * s}px`,
         color: '#e8e8f0',
         fontStyle: 'bold',
@@ -783,10 +1047,26 @@ export class GameScene extends Phaser.Scene {
 
     this.add
       .text(iconX + iconS + 8 * s, iconY + 14 * s, `Bab ${this.chapter + 1}`, {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${11 * s}px`,
         color: '#9a9ab0',
       })
+      .setScrollFactor(0)
+      .setDepth(96)
+
+    // XP bar + gold — di bawah weapon info
+    const xpY = iconY + iconS + 8 * s
+    panel.fillStyle(0x000000, 0.65)
+    panel.fillRoundedRect(iconX, xpY, panelW - 24 * s, 7 * s, 4)
+    this.hudXpBar = this.add.graphics().setScrollFactor(0).setDepth(96)
+    this.add
+      .text(iconX + panelW - 24 * s, xpY - 2 * s, `Lv.${this.level}  💰${this.gold}`, {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${11 * s}px`,
+        color: '#ffd93d',
+        fontStyle: 'bold',
+      })
+      .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(96)
 
@@ -806,6 +1086,13 @@ export class GameScene extends Phaser.Scene {
       this.hudHpBar.fillStyle(0xffffff, 0.25)
       this.hudHpBar.fillRoundedRect(x, y, w * pct, h * 0.35, 5)
     }
+    // XP bar
+    this.hudXpBar.clear()
+    const need = xpForLevel(this.level)
+    const xpPct = Phaser.Math.Clamp(this.xp / need, 0, 1)
+    const xpY = y + h + 42 * this.uiScale
+    this.hudXpBar.fillStyle(0x9b59b6, 1)
+    this.hudXpBar.fillRoundedRect(x, xpY, w * xpPct, 7 * this.uiScale, 4)
   }
 
   private createJoystick() {
@@ -904,6 +1191,7 @@ export class GameScene extends Phaser.Scene {
 
       const z = this.physics.add.sprite(x, y, type.key) as ZombieObj
       z.setScale(type.scale)
+      z.setData('baseScale', type.scale)
       z.setCollideWorldBounds(true)
       // Body kecil → zombie ga ngeblok koridor, player bisa lewat
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(type.bodySize, type.bodySize)
@@ -913,6 +1201,8 @@ export class GameScene extends Phaser.Scene {
       z.maxHp = z.hp
       z.speed = Phaser.Math.Between(type.speed[0], type.speed[1])
       z.damage = type.damage
+      z.xp = type.xp
+      z.gold = Phaser.Math.Between(type.gold[0], type.gold[1])
       z.setDepth(5)
       z.setTint(type.color)
       z.setFrame(Math.floor(Math.random() * 4)) // variasi walk pose
@@ -931,10 +1221,13 @@ export class GameScene extends Phaser.Scene {
     if (chapter === bossAt) {
       const z = this.physics.add.sprite(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, 'zombie_boss') as ZombieObj
       z.setScale(DISPLAY_TILE / 24)
+      z.setData('baseScale', DISPLAY_TILE / 24)
       z.setCollideWorldBounds(true)
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(56, 56)
       z.hp = 15
       z.maxHp = 15
+      z.xp = 80
+      z.gold = 20
       z.speed = 60
       z.damage = 2
       z.isBoss = true
@@ -962,6 +1255,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private attack() {
+    // Cooldown 250ms — anti spam (tombol di-hold ga nge-stack slash)
+    const now = this.time.now
+    if (now - this.lastAttackTime < 250) return
+    this.lastAttackTime = now
+
     const weapon = WEAPONS[this.weaponKey]
     // Arah serangan: lastDir
     const dirVec = { x: 0, y: 0 }
@@ -975,45 +1273,78 @@ export class GameScene extends Phaser.Scene {
     const attackX = this.player.x + dirVec.x * weapon.range * 0.6
     const attackY = this.player.y + dirVec.y * weapon.range * 0.6
 
-    // Efek serangan visual — arc slash berarah (ala ARPG)
-    const slashAngles: Record<string, [number, number]> = {
-      right: [-0.9, 0.9],
-      left: [Math.PI - 0.9, Math.PI + 0.9],
-      down: [0.6, 2.5],
-      up: [-2.5, -0.6],
-    }
-    const [a0, a1] = slashAngles[this.player.lastDir] ?? [0, 1.8]
-    const slash = this.add
-      .graphics()
-      .setDepth(8)
-    const draw = (alpha: number) => {
+    // Efek serangan — wedge menyapu (sweep) ala ARPG: sudut tween dari -0.9 ke +0.9
+    // relatif arah, radius punch 0.5x → 0.85x biar kerasa ayunan beneran
+    const baseAngle: Record<string, number> = { right: 0, left: Math.PI, down: Math.PI / 2, up: -Math.PI / 2 }
+    const ang = baseAngle[this.player.lastDir] ?? 0
+    const sweep = { a0: ang - 0.9, a1: ang + 0.9, rad: weapon.range * 0.5 }
+    const slash = this.add.graphics().setDepth(8)
+    const draw = () => {
       slash.clear()
-      slash.fillStyle(weapon.color, alpha)
-      slash.slice(attackX, attackY, weapon.range * 0.55, a0, a1, false)
+      slash.fillStyle(weapon.color, 0.65)
+      slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.fillPath()
-      slash.lineStyle(2, 0xffffff, alpha * 0.8)
-      slash.slice(attackX, attackY, weapon.range * 0.55, a0, a1, false)
+      slash.lineStyle(2, 0xffffff, 0.5)
+      slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.strokePath()
     }
-    draw(0.7)
+    draw()
     this.tweens.add({
-      targets: slash,
-      alpha: 0,
-      scale: 0.7,
-      duration: 200,
-      onUpdate: () => draw(slash.alpha),
+      targets: sweep,
+      a0: ang + 0.9,
+      a1: ang + 2.7,
+      rad: weapon.range * 0.85,
+      duration: 150,
+      ease: 'Quad.easeOut',
+      onUpdate: draw,
       onComplete: () => slash.destroy(),
     })
 
-    // Damage ke zombie di area
-    this.zombies.forEach((z) => {
-      const d = Phaser.Math.Distance.Between(attackX, attackY, z.x, z.y)
-      if (d < weapon.range) {
+    // Player lunge — dorong 10px ke arah serangan (60ms, balik sendiri)
+    this.tweens.add({
+      targets: this.player,
+      x: this.player.x + dirVec.x * 10,
+      y: this.player.y + dirVec.y * 10,
+      duration: 60,
+      yoyo: true,
+    })
+
+    // Damage di tengah swing (80ms) — sekali doang, sinkron sama visual sweep
+    this.time.delayedCall(80, () => {
+      this.zombies.forEach((z) => {
+        const d = Phaser.Math.Distance.Between(attackX, attackY, z.x, z.y)
+        if (d >= weapon.range) return
         z.hp -= weapon.damage
-        // Phaser 4: setTintFill() deprecated → setTint + TintModes.FILL
+        // Hit flash putih
         z.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL)
         this.time.delayedCall(80, () => z.clearTint())
-        this.cameras.main.shake(60, 0.003)
+        // Knockback — dorong zombie menjauh dari player (120ms, AI pause)
+        const kbAngle = Phaser.Math.Angle.Between(this.player.x, this.player.y, z.x, z.y)
+        z.setVelocity(Math.cos(kbAngle) * 150, Math.sin(kbAngle) * 150)
+        z.setData('kbUntil', this.time.now + 120)
+        // Scale punch 1 → 1.12 → 1 (80ms)
+        const baseScale = (z.getData('baseScale') as number) ?? z.scale
+        this.tweens.add({
+          targets: z,
+          scale: baseScale * 1.12,
+          duration: 40,
+          yoyo: true,
+          onComplete: () => z.setScale(baseScale),
+        })
+        // Spark impact — 4 partikel kecil kuning di titik kena
+        for (let i = 0; i < 4; i++) {
+          const spark = this.add.circle(z.x, z.y, 3, 0xffe66d, 0.9).setDepth(7)
+          this.tweens.add({
+            targets: spark,
+            x: z.x + Phaser.Math.Between(-18, 18),
+            y: z.y + Phaser.Math.Between(-18, 18),
+            alpha: 0,
+            scale: 0.4,
+            duration: 220,
+            onComplete: () => spark.destroy(),
+          })
+        }
+        this.cameras.main.shake(50, 0.003)
         if (z.hp <= 0) {
           // Hapus HP bar zombie
           const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
@@ -1038,13 +1369,19 @@ export class GameScene extends Phaser.Scene {
           }
           z.destroy()
           this.zombies = this.zombies.filter((zz) => zz !== z)
+          // XP + gold drop
+          if (z.xp) this.addXp(z.xp)
+          const g = z.gold ?? 0
+          if (g > 0) {
+            this.coins.push(...dropCoins(this, px, py, g))
+            this.sound.play('coin')
+          }
           this.sound.play('hit', { volume: 0.5 })
-          // drop? kadang-kadang
+          this.persistSave()
         }
-      }
+      })
+      this.sound.play('hit', { volume: 0.4 })
     })
-
-    this.sound.play('hit', { volume: 0.4 })
   }
 
   private updateHeroes() {
@@ -1154,6 +1491,9 @@ export class GameScene extends Phaser.Scene {
         zbar.lineStyle(1, 0xffffff, 0.4)
         zbar.strokeRect(bx, by, w, hgt)
       }
+      // Knockback pause — pas kena pukulan, AI ga override velocity (120ms)
+      const kbUntil = (z.getData('kbUntil') as number) ?? 0
+      if (this.time.now < kbUntil) return
       if (z.isBoss) {
         // boss chase player
         const d = Phaser.Math.Distance.Between(z.x, z.y, this.player.x, this.player.y)
@@ -1228,7 +1568,7 @@ export class GameScene extends Phaser.Scene {
           // Floating text
           const ft = this.add
             .text(item.x, item.y - 20, `+${healAmt} HP! ${name}`, {
-              fontFamily: 'sans-serif',
+              fontFamily: '"Pixelify Sans", sans-serif',
               fontSize: `${this.fs(0.04, 0.02)}px`,
               color: '#7CFC00',
               stroke: '#000000',
@@ -1251,13 +1591,54 @@ export class GameScene extends Phaser.Scene {
       return true
     })
 
+    // Koin pickup — overlap player → +gold
+    this.coins = this.coins.filter((c) => {
+      if (!c.active) return false
+      if (Phaser.Math.Distance.Between(c.x, c.y, this.player.x, this.player.y) < DISPLAY_TILE * 0.6) {
+        this.gold += c.getData('gold') as number
+        // Sparkle kecil
+        for (let i = 0; i < 4; i++) {
+          const sp = this.add.circle(c.x, c.y, 2, 0xffd93d, 1).setDepth(20)
+          this.tweens.add({
+            targets: sp,
+            x: sp.x + Phaser.Math.Between(-14, 14),
+            y: sp.y + Phaser.Math.Between(-20, -4),
+            alpha: 0,
+            scale: 0.4,
+            duration: 350,
+            onComplete: () => sp.destroy(),
+          })
+        }
+        this.sound.play('coin')
+        c.destroy()
+        this.updateHudHp()
+        return false
+      }
+      return true
+    })
+
+    // Shop NPC — deket → buka panel; harus keluar radius dulu biar bisa buka lagi
+    if (this.shopNpc && this.shopNpc.active) {
+      const d = Phaser.Math.Distance.Between(this.shopNpc.x, this.shopNpc.y, this.player.x, this.player.y)
+      const near = d < DISPLAY_TILE * 1.6
+      if (near && !this.shopOpen && !this.shopNear && this.time.now > this.shopCooldown) {
+        this.openShop()
+      }
+      this.shopNear = near
+    }
+
     // Overlap: zombie hit hero
     this.zombies.forEach((z) => {
       this.heroes.forEach((h) => {
         const d = Phaser.Math.Distance.Between(z.x, z.y, h.x, h.y)
         if (d < DISPLAY_TILE * 0.8) {
           if (!h.getData('invuln')) {
-            h.hp -= z.damage
+            // Armor reduction — min 1 damage
+            const armor = ARMORS.find((a) => a.id === this.armorId)
+            const reduction = armor?.reduction ?? 0
+            const raw = z.damage
+            const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
+            h.hp -= dmg
             h.setData('invuln', true)
             h.setAlpha(0.5)
             this.time.delayedCall(800, () => {
@@ -1330,7 +1711,7 @@ export class GameScene extends Phaser.Scene {
     panel.strokeRoundedRect(this.minimapX - 6, this.minimapY - 6, this.minimapW + 12, this.minimapH + 20, 6)
     this.add
       .text(this.minimapX - 2, this.minimapY - 14, 'PETA', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${9 * this.uiScale}px`,
         color: '#9a9ab0',
         fontStyle: 'bold',
@@ -1429,10 +1810,13 @@ export class GameScene extends Phaser.Scene {
 
     // Minimap update tiap frame
     this.updateMinimap()
+    // Save progress tiap frame (murah — cuma object kecil, localStorage throttled)
+    if (this.time.now % 60 === 0) this.persistSave()
   }
 
   shutdown() {
     MusicManager.stop(this)
+    this.closeShop()
     // Bersihin event listener tombol attack (biar ga dobel pas scene restart)
     const btn = document.getElementById('attack-btn')
     if (btn && this.onAttackBtnDown && this.onAttackBtnUp) {

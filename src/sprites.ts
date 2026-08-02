@@ -1,9 +1,14 @@
 import Phaser from 'phaser'
+import { COSMETICS, type Cosmetic } from './config'
 
-// Atlas karakter pixel-art custom (tanpa asset eksternal).
-// Layout: tiap arah 5 frame [idle][walk0][walk1][walk2][walk3]
-// 4 arah × 5 frame = 20 frame × 24px = 480px lebar
-// Haqi: kacamata bulat, rambut ikal, baju biru — sesuai cerita.
+// Palette tiap hero — dipakai atlas normal + atlas kosmetik
+const HERO_PALETTES: Record<string, HeroPalette> = {
+  // Palette Haqi dari foto (haqi.png): rambut coklat gelap, baju navy, sepatu oranye
+  haqi: { skin: '#c08a63', hair: '#4a352e', shirt: '#0e304e', pants: '#0e2c54', glasses: true, shoes: '#ee7329' },
+  nafis: { skin: '#e8b78a', hair: '#6b4a2b', shirt: '#2e9e5b', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
+  shaka: { skin: '#f0c49b', hair: '#1c1c1c', shirt: '#d97a2e', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
+}
+
 export function generateCharacterAtlases(scene: Phaser.Scene) {
   // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
   if (scene.textures.exists('hero_haqi')) return
@@ -11,14 +16,7 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
   const dirs = ['down', 'up', 'left', 'right'] as const
   const FRAMES_PER_DIR = 5 // idle + 4 walk
 
-  const heroes: Record<string, { skin: string; hair: string; shirt: string; pants: string; glasses: boolean; shoes: string }> = {
-    // Palette Haqi dari foto (haqi.png): rambut coklat gelap, baju navy, sepatu oranye
-    haqi: { skin: '#c08a63', hair: '#4a352e', shirt: '#0e304e', pants: '#0e2c54', glasses: true, shoes: '#ee7329' },
-    nafis: { skin: '#e8b78a', hair: '#6b4a2b', shirt: '#2e9e5b', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
-    shaka: { skin: '#f0c49b', hair: '#1c1c1c', shirt: '#d97a2e', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
-  }
-
-  for (const [key, c] of Object.entries(heroes)) {
+  for (const [key, c] of Object.entries(HERO_PALETTES)) {
     const canvas = scene.textures.createCanvas(`hero_${key}`, frameSize * dirs.length * FRAMES_PER_DIR, frameSize)
     if (!canvas) continue
     const ctx = canvas.getContext()
@@ -117,6 +115,102 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
       frameHeight: frameSize,
     })
   }
+}
+
+// Atlas kosmetik superhero — tiap hero × tiap costume. Layout sama persis atlas normal
+// (4 arah × 5 frame × 24px). Texture: hero_{heroId}_{cosmeticId}
+export function generateCosmeticAtlases(scene: Phaser.Scene) {
+  // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
+  if (scene.textures.exists('hero_haqi_super')) return
+  const frameSize = 24
+  const dirs = ['down', 'up', 'left', 'right'] as const
+  const FRAMES_PER_DIR = 5
+
+  for (const [heroKey, palette] of Object.entries(HERO_PALETTES)) {
+    for (const cos of COSMETICS) {
+      const key = `hero_${heroKey}_${cos.id}`
+      if (scene.textures.exists(key)) continue
+      const canvas = scene.textures.createCanvas(key, frameSize * dirs.length * FRAMES_PER_DIR, frameSize)
+      if (!canvas) continue
+      const ctx = canvas.getContext()
+      ctx.imageSmoothingEnabled = false
+      dirs.forEach((dir, di) => {
+        const base = di * FRAMES_PER_DIR
+        drawHero(ctx, base * frameSize, palette, dir, -1, cos)
+        for (let f = 0; f < 4; f++) {
+          drawHero(ctx, (base + 1 + f) * frameSize, palette, dir, f % 2 === 0 ? 0 : 1, cos)
+        }
+      })
+      canvas.refresh()
+      scene.textures.addSpriteSheet(key, canvas, { frameWidth: frameSize, frameHeight: frameSize })
+    }
+  }
+}
+
+// NPC pedagang (kakek Jakarta): peci hitam, baju koko putih, sarung, tongkat
+// 24x24, 2 frame idle bob
+function drawNpc(ctx: CanvasRenderingContext2D, ox: number, step: number) {
+  const skin = '#a0714f'
+  const cloth = '#f0ece0'
+  const sarong = '#5a3a2a'
+  const bob = step === 1 ? 1 : 0
+
+  // Bayangan
+  px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
+
+  // Kaki (sarung)
+  px(ctx, ox + 7, 18, 3, 5, sarong)
+  px(ctx, ox + 14, 18, 3, 5, sarong)
+  // Sandal
+  px(ctx, ox + 7, 22, 3, 1, '#3a2a1a')
+  px(ctx, ox + 14, 22, 3, 1, '#3a2a1a')
+
+  // Badan (baju koko) + bob
+  px(ctx, ox + 5, 10 + bob, 14, 9, OUTLINE)
+  px(ctx, ox + 6, 10 + bob, 12, 9, cloth)
+  // Kancing koko
+  px(ctx, ox + 11, 12 + bob, 2, 4, '#b8b0a0')
+
+  // Tongkat (di tangan kanan)
+  px(ctx, ox + 20, 4 + bob, 2, 18, '#6b4a2b')
+  px(ctx, ox + 20, 4 + bob, 2, 2, '#8b6a4b')
+
+  // Tangan
+  px(ctx, ox + 4, 11 + bob, 2, 5, skin)
+  px(ctx, ox + 18, 11 + bob, 2, 5, skin)
+
+  // Kepala
+  px(ctx, ox + 7, 2 + bob, 10, 9, OUTLINE)
+  px(ctx, ox + 8, 3 + bob, 8, 7, skin)
+
+  // Peci hitam
+  px(ctx, ox + 7, 1 + bob, 10, 3, '#1a1a1a')
+  px(ctx, ox + 8, 0 + bob, 8, 1, '#1a1a1a')
+
+  // Jenggot putih
+  px(ctx, ox + 8, 8 + bob, 8, 2, '#e8e8e8')
+  px(ctx, ox + 10, 10 + bob, 4, 1, '#e8e8e8')
+
+  // Mata
+  px(ctx, ox + 10, 5 + bob, 2, 2, '#2b2b2b')
+  px(ctx, ox + 14, 5 + bob, 2, 2, '#2b2b2b')
+
+  // Alis putih
+  px(ctx, ox + 9, 4 + bob, 4, 1, '#d8d8d8')
+  px(ctx, ox + 13, 4 + bob, 4, 1, '#d8d8d8')
+}
+
+export function generateNpcTextures(scene: Phaser.Scene) {
+  if (scene.textures.exists('npc_kakek')) return
+  const frameSize = 24
+  const canvas = scene.textures.createCanvas('npc_kakek', frameSize * 2, frameSize)
+  if (!canvas) return
+  const ctx = canvas.getContext()
+  ctx.imageSmoothingEnabled = false
+  drawNpc(ctx, 0, 0)
+  drawNpc(ctx, frameSize, 1)
+  canvas.refresh()
+  scene.textures.addSpriteSheet('npc_kakek', canvas, { frameWidth: frameSize, frameHeight: frameSize })
 }
 
 // Kendaraan decor pixel-art (mobil, motor, sepeda) — diparkir di pinggir jalan
@@ -246,10 +340,11 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(x, y, w, h)
 }
 
-function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir: string, step: number) {
+function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir: string, step: number, cos?: Cosmetic | null) {
   const s = c.skin
   const h = c.hair
-  const shirt = c.shirt
+  const shirt = cos?.shirt ?? c.shirt
+  const pants = cos?.pants ?? c.pants
   // step: -1 = idle (kaki rapat), 0/1 = walk (kaki bergantian)
   const legLift = step < 0 ? 0 : step
   const idle = step < 0
@@ -257,11 +352,19 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   // Bayangan tipis di bawah kaki
   px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
 
+  // Cape — di belakang badan (paling awal biar ketutup badan)
+  if (cos?.cape) {
+    px(ctx, ox + 1, 8, 22, 13, cos.cape)
+    px(ctx, ox + 1, 8, 22, 2, OUTLINE)
+    px(ctx, ox + 21, 9, 1, 10, OUTLINE)
+    px(ctx, ox + 2, 8, 1, 12, OUTLINE)
+  }
+
   // Kaki (belakang)
   px(ctx, ox + 6, 17, 4, 6, OUTLINE)
   px(ctx, ox + 14, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 7, 17, 2, idle ? 5 : 5 - legLift, '#4a4f5c')
-  px(ctx, ox + 15, 17, 2, idle ? 5 : 5 + legLift, '#4a4f5c')
+  px(ctx, ox + 7, 17, 2, idle ? 5 : 5 - legLift, pants)
+  px(ctx, ox + 15, 17, 2, idle ? 5 : 5 + legLift, pants)
   // Sepatu berwarna (ciri khas tiap karakter)
   px(ctx, ox + 6, 21, 4, 2, OUTLINE)
   px(ctx, ox + 14, 21, 4, 2, OUTLINE)
@@ -270,8 +373,13 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   // Badan (baju)
   px(ctx, ox + 4, 10, 16, 8, OUTLINE)
   px(ctx, ox + 6, 10, 12, 8, shirt)
+  // Emblem di dada (kosmetik superhero)
+  if (cos?.emblem) {
+    px(ctx, ox + 10, 12, 4, 3, cos.emblem)
+    px(ctx, ox + 11, 12, 2, 1, 'rgba(255,255,255,0.6)')
+  }
   // Kancing / detail baju
-  px(ctx, ox + 11, 13, 2, 3, 'rgba(255,255,255,0.25)')
+  if (!cos?.emblem) px(ctx, ox + 11, 13, 2, 3, 'rgba(255,255,255,0.25)')
   // Idle bob: napas — badan turun-naik halus (2px di frame idle)
   const bodyY = idle ? 1 : 0
   px(ctx, ox + 4, 10 + bodyY, 16, 8, OUTLINE)
@@ -293,16 +401,32 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   px(ctx, ox + 6, 2, 12, 8, OUTLINE)
   px(ctx, ox + 8, 2, 8, 7, s)
 
-  // Rambut (ikal, menutup dahi)
-  px(ctx, ox + 6, 1, 12, 3, h)
-  px(ctx, ox + 6, 2, 2, 2, h)
-  px(ctx, ox + 16, 2, 2, 2, h)
-  px(ctx, ox + 8, 1, 2, 1, h)
-  px(ctx, ox + 14, 1, 2, 1, h)
+  // Helm (kosmetik) ganti rambut
+  if (cos?.helmet) {
+    px(ctx, ox + 6, 0, 12, 4, cos.helmet)
+    px(ctx, ox + 6, 2, 2, 3, cos.helmet)
+    px(ctx, ox + 16, 2, 2, 3, cos.helmet)
+    px(ctx, ox + 8, 0, 2, 1, cos.helmet)
+    px(ctx, ox + 14, 0, 2, 1, cos.helmet)
+  } else {
+    // Rambut (ikal, menutup dahi)
+    px(ctx, ox + 6, 1, 12, 3, h)
+    px(ctx, ox + 6, 2, 2, 2, h)
+    px(ctx, ox + 16, 2, 2, 2, h)
+    px(ctx, ox + 8, 1, 2, 1, h)
+    px(ctx, ox + 14, 1, 2, 1, h)
+  }
 
-  // Mata + kacamata
+  // Mata: mask (kosmetik) > kacamata > normal
   const eyeY = 5
-  if (c.glasses) {
+  if (cos?.mask) {
+    // Mask superhero — strip gelap sepanjang mata
+    px(ctx, ox + 7, 4, 10, 3, cos.mask)
+    px(ctx, ox + 9, 5, 2, 2, '#ffffff')
+    px(ctx, ox + 14, 5, 2, 2, '#ffffff')
+    px(ctx, ox + 10, 5, 1, 1, '#2b2b2b')
+    px(ctx, ox + 15, 5, 1, 1, '#2b2b2b')
+  } else if (c.glasses) {
     // Kacamata bulat Haqi
     px(ctx, ox + 7, eyeY - 1, 4, 4, OUTLINE)
     px(ctx, ox + 13, eyeY - 1, 4, 4, OUTLINE)

@@ -248,3 +248,57 @@ export function spawnItems(
   }
   return items
 }
+
+// Koin emas — texture 10x10: lingkaran emas + simbol ₪
+export function generateCoinTexture(scene: Phaser.Scene) {
+  if (scene.textures.exists('coin')) return
+  const size = 10
+  const canvas = scene.textures.createCanvas('coin', size, size)
+  if (!canvas) return
+  const ctx = canvas.getContext()
+  ctx.imageSmoothingEnabled = false
+  // Lingkaran luar
+  ctx.fillStyle = '#c9a227'
+  ctx.beginPath()
+  ctx.arc(5, 5, 4.5, 0, Math.PI * 2)
+  ctx.fill()
+  // Kilau
+  ctx.fillStyle = '#f1c40f'
+  ctx.beginPath()
+  ctx.arc(4, 4, 3, 0, Math.PI * 2)
+  ctx.fill()
+  // Simbol Ⱡ
+  ctx.fillStyle = '#8a6d1a'
+  ctx.font = 'bold 8px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('R', 5, 5.5)
+  canvas.refresh()
+  scene.textures.addSpriteSheet('coin', canvas, { frameWidth: size, frameHeight: size })
+}
+
+// Drop koin di posisi zombie mati — overlap player → +gold
+export function dropCoins(
+  scene: Phaser.Scene,
+  x: number,
+  y: number,
+  count: number
+): Phaser.Physics.Arcade.Image[] {
+  const coins: Phaser.Physics.Arcade.Image[] = []
+  for (let i = 0; i < count; i++) {
+    const c = scene.physics.add.image(x + Phaser.Math.Between(-10, 10), y + Phaser.Math.Between(-10, 10), 'coin')
+    c.setScale(1.4)
+    c.setDepth(7)
+    c.setData('gold', 1)
+    // Efek lompat kecil
+    c.setVelocity(Phaser.Math.Between(-60, 60), Phaser.Math.Between(-120, -40))
+    scene.physics.add.existing(c)
+    const body = c.body as Phaser.Physics.Arcade.Body
+    body.setBounce(0.4)
+    body.setCollideWorldBounds(true)
+    // Koin ga nabrak dinding — ghost
+    body.checkCollision.none = true
+    coins.push(c)
+  }
+  return coins
+}

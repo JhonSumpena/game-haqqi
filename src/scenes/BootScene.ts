@@ -1,6 +1,6 @@
 import Phaser from 'phaser'
-import { generateCharacterAtlases, generateVehicleTextures } from '../sprites'
-import { generateItemTextures } from '../items'
+import { generateCharacterAtlases, generateVehicleTextures, generateCosmeticAtlases, generateNpcTextures } from '../sprites'
+import { generateItemTextures, generateCoinTexture } from '../items'
 import { generateRoadTextures } from '../road'
 import { MUSIC_FILES } from '../audio'
 
@@ -15,6 +15,9 @@ export class BootScene extends Phaser.Scene {
     this.load.audio('pickup', 'assets/kenney_rpg-audio/Audio/bookPlace2.ogg')
     this.load.audio('door', 'assets/kenney_rpg-audio/Audio/doorClose_2.ogg')
     this.load.audio('footstep', 'assets/kenney_rpg-audio/Audio/footstep08.ogg')
+    this.load.audio('coin', 'assets/kenney_rpg-audio/Audio/handleCoins.ogg')
+    this.load.audio('levelup', 'assets/kenney_rpg-audio/Audio/metalClick.ogg')
+    this.load.audio('error', 'assets/kenney_rpg-audio/Audio/doorClose_1.ogg')
 
     // Musik CC0 dari OpenGameArt
     for (const cfg of Object.values(MUSIC_FILES)) {
@@ -47,10 +50,16 @@ export class BootScene extends Phaser.Scene {
   create() {
     // Generate sprite karakter procedural (fallback sampai asset custom jadi)
     generateCharacterAtlases(this)
+    // Kosmetik superhero (per hero × costume)
+    generateCosmeticAtlases(this)
+    // NPC pedagang (kakek Jakarta)
+    generateNpcTextures(this)
     // Kendaraan decor (mobil, motor, sepeda)
     generateVehicleTextures(this)
     // Sprite item healing (procedural — gerobak cimol, es teler, dll)
     generateItemTextures(this)
+    // Koin emas
+    generateCoinTexture(this)
     // Road texture procedural (aspal noise, retak — anti kotak2)
     generateRoadTextures(this)
 
@@ -58,7 +67,7 @@ export class BootScene extends Phaser.Scene {
     const { width, height } = this.scale
     this.add
       .text(width / 2, height / 2, 'Memuat... 🧟', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${Math.round(Math.min(width * 0.1, height * 0.05))}px`,
         color: '#ffd93d',
       })

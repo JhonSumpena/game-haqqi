@@ -17,7 +17,7 @@ export class GameOverScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.3, 'KAMU TERTANGKAP ZOMBIE! 🧟', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.13, 0.06)}px`,
         color: '#e74c3c',
         stroke: '#000000',
@@ -27,7 +27,7 @@ export class GameOverScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.45, 'Tapi tenang... kamu bisa coba lagi dari checkpoint bab ini!', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.05, 0.026)}px`,
         color: '#e8e8f0',
         align: 'center',
@@ -36,7 +36,7 @@ export class GameOverScene extends Phaser.Scene {
 
     const retryBtn = this.add
       .text(width / 2, height * 0.62, '🔄 COBA LAGI', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.08, 0.04)}px`,
         color: '#1a1a2e',
         backgroundColor: '#ffd93d',
@@ -54,7 +54,7 @@ export class GameOverScene extends Phaser.Scene {
 
     const menuBtn = this.add
       .text(width / 2, height * 0.78, '🏠 KE MENU', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.055, 0.028)}px`,
         color: '#a8dadc',
         padding: { x: 16, y: 8 },

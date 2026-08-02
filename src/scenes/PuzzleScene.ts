@@ -28,7 +28,7 @@ export class PuzzleScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.12, '🧩 SUSUN PETA', {
-        fontFamily: '"Comic Sans MS", cursive',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${Math.max(24, Math.round(height * 0.07))}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
@@ -38,7 +38,7 @@ export class PuzzleScene extends Phaser.Scene {
 
     this.add
       .text(width / 2, height * 0.2, 'Seret potongan peta ke tempat yang benar!', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${Math.max(13, Math.round(height * 0.03))}px`,
         color: '#a8dadc',
       })
@@ -67,7 +67,7 @@ export class PuzzleScene extends Phaser.Scene {
       piece.setData('pieceId', p.id)
       this.add
         .text(piece.x, piece.y, p.label, {
-          fontFamily: '"Comic Sans MS", cursive',
+          fontFamily: '"Pixelify Sans", sans-serif',
           fontSize: `${Math.max(20, Math.round(slotSize * 0.32))}px`,
           color: '#ffffff',
           stroke: '#000000',
@@ -108,7 +108,7 @@ export class PuzzleScene extends Phaser.Scene {
 
     this.hintText = this.add
       .text(width / 2, height - 80, '', {
-        fontFamily: 'sans-serif',
+        fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${Math.max(13, Math.round(height * 0.035))}px`,
         color: '#e8e8f0',
       })
