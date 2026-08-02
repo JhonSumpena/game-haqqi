@@ -290,15 +290,87 @@ export function dropCoins(
     c.setScale(1.4)
     c.setDepth(7)
     c.setData('gold', 1)
-    // Efek lompat kecil
+    // Efek lompat kecil — lalu berhenti (drag), ga dikejar-kejar
     c.setVelocity(Phaser.Math.Between(-60, 60), Phaser.Math.Between(-120, -40))
     scene.physics.add.existing(c)
     const body = c.body as Phaser.Physics.Arcade.Body
     body.setBounce(0.4)
+    body.setDrag(350, 350)
     body.setCollideWorldBounds(true)
     // Koin ga nabrak dinding — ghost
     body.checkCollision.none = true
     coins.push(c)
   }
   return coins
+}
+
+// ===== Chest harta karun =====
+// Peti kayu 16x16: badan coklat, papan, kunci emas, outline gelap
+export function generateChestTexture(scene: Phaser.Scene) {
+  if (scene.textures.exists('chest')) return
+  const size = 16
+  const canvas = scene.textures.createCanvas('chest', size, size)
+  if (!canvas) return
+  const ctx = canvas.getContext()
+  ctx.imageSmoothingEnabled = false
+  // Badan peti
+  ctx.fillStyle = '#7a4a22'
+  ctx.fillRect(2, 6, 12, 8)
+  // Papan atas (tutup)
+  ctx.fillStyle = '#8b5a2b'
+  ctx.fillRect(1, 3, 14, 4)
+  // Outline
+  ctx.strokeStyle = '#3a2a1a'
+  ctx.lineWidth = 1
+  ctx.strokeRect(1.5, 2.5, 13, 11)
+  // Papan horizontal
+  ctx.fillStyle = '#5a3518'
+  ctx.fillRect(2, 10, 12, 1)
+  // Kunci emas
+  ctx.fillStyle = '#f1c40f'
+  ctx.fillRect(7, 5, 2, 4)
+  ctx.fillRect(6, 9, 4, 1)
+  // Kilau
+  ctx.fillStyle = '#fff2a8'
+  ctx.fillRect(7, 5, 1, 1)
+  canvas.refresh()
+}
+
+// Chest random di road tiles — jauh dari spawn/exit
+export function spawnChests(
+  scene: Phaser.Scene,
+  count: number,
+  spawn: { x: number; y: number },
+  exit: { x: number; y: number }
+): Phaser.GameObjects.Image[] {
+  const chests: Phaser.GameObjects.Image[] = []
+  // Texture chest wajib ada — generate dulu kalo belum (bug: chest invisible)
+  generateChestTexture(scene)
+  const spawnTx = Math.floor(spawn.x / DISPLAY_TILE)
+  const spawnTy = Math.floor(spawn.y / DISPLAY_TILE)
+  const exitTx = Math.floor(exit.x / DISPLAY_TILE)
+  const exitTy = Math.floor(exit.y / DISPLAY_TILE)
+
+  const candidates: { tx: number; ty: number }[] = []
+  for (let ty = 0; ty < MAP_ROWS; ty++) {
+    for (let tx = 0; tx < MAP_COLS; tx++) {
+      if (canSpawnItem(tx, ty, { x: spawnTx, y: spawnTy }, { x: exitTx, y: exitTy })) {
+        candidates.push({ tx, ty })
+      }
+    }
+  }
+
+  Phaser.Utils.Array.Shuffle(candidates)
+  for (let i = 0; i < Math.min(count, candidates.length); i++) {
+    const c = candidates[i]
+    const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
+    const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
+    const img = scene.add.image(x, y, 'chest')
+    img.setScale(DISPLAY_TILE / 16)
+    img.setDepth(7)
+    img.setData('chest', true)
+    img.setData('opened', false)
+    chests.push(img)
+  }
+  return chests
 }

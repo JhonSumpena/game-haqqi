@@ -99,6 +99,46 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
     })
   }
 
+  // ===== Hantu — 24x24, 4 frame bobol (ghost float)
+  const ghostDefs: [string, (c: CanvasRenderingContext2D, o: number, s: boolean) => void][] = [
+    ['ghost_pocong', drawGhostPocong],
+    ['ghost_tuyul', drawGhostTuyul],
+    ['ghost_kunti', drawGhostKunti],
+    ['ghost_kuyang', drawGhostKuyang],
+    ['ghost_drakula', drawGhostDrakula],
+    ['ghost_vampir', drawGhostVampir],
+  ]
+  for (const [key, fn] of ghostDefs) {
+    const gCanvas = scene.textures.createCanvas(key, frameSize * 4, frameSize)
+    if (!gCanvas) continue
+    const ctx = gCanvas.getContext()
+    ctx.imageSmoothingEnabled = false
+    for (let f = 0; f < 4; f++) {
+      fn(ctx, f * frameSize, f % 2 === 1)
+    }
+    gCanvas.refresh()
+    scene.textures.addSpriteSheet(key, gCanvas, {
+      frameWidth: frameSize,
+      frameHeight: frameSize,
+    })
+  }
+
+  // Buto Ijo — 32x32, badan gede
+  const butoSize = 32
+  const butoCanvas = scene.textures.createCanvas('ghost_buto_ijo', butoSize * 4, butoSize)
+  if (butoCanvas) {
+    const ctx = butoCanvas.getContext()
+    ctx.imageSmoothingEnabled = false
+    for (let f = 0; f < 4; f++) {
+      drawGhostButoIjo(ctx, f * butoSize, f % 2 === 1)
+    }
+    butoCanvas.refresh()
+    scene.textures.addSpriteSheet('ghost_buto_ijo', butoCanvas, {
+      frameWidth: butoSize,
+      frameHeight: butoSize,
+    })
+  }
+
   // Weapon sprite (kayu)
   const wCanvas = scene.textures.createCanvas('weapon_stick', frameSize, frameSize)
   if (wCanvas) {
@@ -211,6 +251,64 @@ export function generateNpcTextures(scene: Phaser.Scene) {
   drawNpc(ctx, frameSize, 1)
   canvas.refresh()
   scene.textures.addSpriteSheet('npc_kakek', canvas, { frameWidth: frameSize, frameHeight: frameSize })
+}
+
+// NPC Mang DODO — tukang ganti job: blangkon, baju hijau, sarung coklat
+function drawNpcDodo(ctx: CanvasRenderingContext2D, ox: number, step: number) {
+  const skin = '#8a6a4a'
+  const cloth = '#2e8b57'
+  const sarong = '#4a3020'
+  const OUTLINE = '#1a1a1a'
+  const bob = step === 1 ? 1 : 0
+
+  // Bayangan
+  px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
+
+  // Kaki (sarung)
+  px(ctx, ox + 7, 18, 3, 5, sarong)
+  px(ctx, ox + 14, 18, 3, 5, sarong)
+  // Sandal
+  px(ctx, ox + 7, 22, 3, 1, '#2a1a10')
+  px(ctx, ox + 14, 22, 3, 1, '#2a1a10')
+
+  // Badan (baju hijau) + bob
+  px(ctx, ox + 5, 10 + bob, 14, 9, OUTLINE)
+  px(ctx, ox + 6, 10 + bob, 12, 9, cloth)
+  // Kancing
+  px(ctx, ox + 11, 12 + bob, 2, 4, '#1e5c3a')
+
+  // Tangan
+  px(ctx, ox + 4, 11 + bob, 2, 5, skin)
+  px(ctx, ox + 18, 11 + bob, 2, 5, skin)
+
+  // Kepala
+  px(ctx, ox + 7, 2 + bob, 10, 9, OUTLINE)
+  px(ctx, ox + 8, 3 + bob, 8, 7, skin)
+
+  // Blangkon hitam (ikat Jawa)
+  px(ctx, ox + 6, 1 + bob, 12, 3, '#1a1a1a')
+  px(ctx, ox + 6, 0 + bob, 2, 1, '#1a1a1a')
+  px(ctx, ox + 16, 0 + bob, 2, 1, '#1a1a1a')
+
+  // Kumis
+  px(ctx, ox + 9, 8 + bob, 6, 1, '#2a2a2a')
+
+  // Mata
+  px(ctx, ox + 10, 5 + bob, 2, 2, '#2b2b2b')
+  px(ctx, ox + 14, 5 + bob, 2, 2, '#2b2b2b')
+}
+
+export function generateDodoTexture(scene: Phaser.Scene) {
+  if (scene.textures.exists('npc_dodo')) return
+  const frameSize = 24
+  const canvas = scene.textures.createCanvas('npc_dodo', frameSize * 2, frameSize)
+  if (!canvas) return
+  const ctx = canvas.getContext()
+  ctx.imageSmoothingEnabled = false
+  drawNpcDodo(ctx, 0, 0)
+  drawNpcDodo(ctx, frameSize, 1)
+  canvas.refresh()
+  scene.textures.addSpriteSheet('npc_dodo', canvas, { frameWidth: frameSize, frameHeight: frameSize })
 }
 
 // Kendaraan decor pixel-art (mobil, motor, sepeda) — diparkir di pinggir jalan
@@ -647,4 +745,266 @@ function drawZombieBrute(ctx: CanvasRenderingContext2D, ox: number, step: boolea
 
   // Luka di dahi
   px(ctx, ox + 15, 3, 3, 1, '#7a2e2e')
+}
+
+// ===== Hantu Indonesia =====
+
+// Pocong — putih, tali di kepala, ga punya kaki (melayang)
+function drawGhostPocong(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const body = '#f0f0f0'
+  const bodyDark = '#d8d8d8'
+  const rope = '#8a6d1a'
+  const bob = step ? 1 : 0
+
+  // Ekor kain melayang
+  px(ctx, ox + 8, 22 - bob, 8, 3, bodyDark)
+  px(ctx, ox + 10, 24 - bob, 4, 2, bodyDark)
+
+  // Badan kain panjang (ga ada kaki)
+  px(ctx, ox + 5, 10 - bob, 14, 13, OUTLINE)
+  px(ctx, ox + 6, 10 - bob, 12, 13, body)
+
+  // Tali pocong di badan
+  px(ctx, ox + 6, 14 - bob, 12, 2, rope)
+  px(ctx, ox + 6, 17 - bob, 12, 2, rope)
+
+  // Kepala
+  px(ctx, ox + 6, 2 - bob, 12, 9, OUTLINE)
+  px(ctx, ox + 7, 3 - bob, 10, 8, body)
+
+  // Tali di kepala (bundelan)
+  px(ctx, ox + 7, 3 - bob, 10, 2, rope)
+
+  // Mata hitam kosong
+  px(ctx, ox + 9, 6 - bob, 2, 3, '#1a1a1a')
+  px(ctx, ox + 14, 6 - bob, 2, 3, '#1a1a1a')
+}
+
+// Tuyul — kecil, gundul, cebol
+function drawGhostTuyul(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#c97b4a'
+  const skinDark = '#a55f33'
+  const loin = '#d8d0c0'
+  const legLift = step ? 1 : 0
+
+  px(ctx, ox + 7, 22, 10, 2, 'rgba(0,0,0,0.25)')
+
+  // Kaki cebol
+  px(ctx, ox + 7, 19, 3, 4, OUTLINE)
+  px(ctx, ox + 14, 19, 3, 4, OUTLINE)
+  px(ctx, ox + 8, 19, 2, 3 - legLift, skinDark)
+  px(ctx, ox + 15, 19, 2, 3 + legLift, skinDark)
+
+  // Cawat
+  px(ctx, ox + 6, 15, 12, 4, loin)
+
+  // Badan kecil
+  px(ctx, ox + 6, 9, 12, 7, OUTLINE)
+  px(ctx, ox + 7, 9, 10, 7, skin)
+
+  // Tangan kurus
+  px(ctx, ox + 5, 10, 2, 6, skin)
+  px(ctx, ox + 17, 10, 2, 6, skin)
+
+  // Kepala gundul — agak gede dari badan
+  px(ctx, ox + 5, 1, 14, 9, OUTLINE)
+  px(ctx, ox + 6, 1, 12, 8, skin)
+  px(ctx, ox + 6, 1, 12, 2, skinDark) // botak kilat
+
+  // Mata nyengir
+  px(ctx, ox + 8, 4, 2, 2, '#1a1a1a')
+  px(ctx, ox + 14, 4, 2, 2, '#1a1a1a')
+
+  // Senyum lebar
+  px(ctx, ox + 8, 7, 8, 1, '#1a1a1a')
+}
+
+// Kunti — kuntilanak, rambut panjang, ga punya kaki, melayang
+function drawGhostKunti(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#f5dcc8'
+  const dress = '#f8f8f8'
+  const hair = '#1a1a1a'
+  const bob = step ? 1 : 0
+
+  // Ekor gaun
+  px(ctx, ox + 6, 22 - bob, 12, 3, dress)
+  px(ctx, ox + 8, 24 - bob, 8, 2, dress)
+
+  // Gaun panjang
+  px(ctx, ox + 4, 10 - bob, 16, 13, OUTLINE)
+  px(ctx, ox + 5, 10 - bob, 14, 13, dress)
+
+  // Tangan pucat
+  px(ctx, ox + 4, 9 - bob, 2, 8, skin)
+  px(ctx, ox + 18, 9 - bob, 2, 8, skin)
+
+  // Rambut panjang tergerai — nutup muka
+  px(ctx, ox + 3, 0 - bob, 18, 12, OUTLINE)
+  px(ctx, ox + 4, 0 - bob, 16, 12, hair)
+  px(ctx, ox + 3, 3 - bob, 2, 8, hair)
+  px(ctx, ox + 19, 3 - bob, 2, 8, hair)
+
+  // Muka pucat di balik rambut
+  px(ctx, ox + 7, 2 - bob, 10, 7, skin)
+  px(ctx, ox + 7, 7 - bob, 10, 2, hair) // poni nutup mata
+
+  // Mata merah menyala di balik poni
+  px(ctx, ox + 9, 4 - bob, 2, 2, '#e63946')
+  px(ctx, ox + 14, 4 - bob, 2, 2, '#e63946')
+}
+
+// Kuyang — kepala terbang, organ dalam, lidah panjang
+function drawGhostKuyang(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#d8b4a0'
+  const bob = step ? 1 : 0
+
+  // Organ dalam (usus) — di bawah kepala
+  px(ctx, ox + 8, 18 - bob, 2, 6, '#c0392b')
+  px(ctx, ox + 14, 18 - bob, 2, 6, '#c0392b')
+  px(ctx, ox + 10, 20 - bob, 4, 3, '#e74c3c')
+  px(ctx, ox + 11, 23 - bob, 3, 2, '#8e44ad')
+
+  // Leher robek
+  px(ctx, ox + 7, 15 - bob, 10, 4, '#7a2e2e')
+
+  // Kepala
+  px(ctx, ox + 5, 2 - bob, 14, 14, OUTLINE)
+  px(ctx, ox + 6, 2 - bob, 12, 13, skin)
+
+  // Rambut gondrong
+  px(ctx, ox + 5, 1 - bob, 14, 4, '#2a1a0a')
+  px(ctx, ox + 4, 3 - bob, 2, 6, '#2a1a0a')
+
+  // Mata kosong
+  px(ctx, ox + 8, 7 - bob, 2, 2, '#1a1a1a')
+  px(ctx, ox + 14, 7 - bob, 2, 2, '#1a1a1a')
+
+  // Mulut terbuka lebar + lidah
+  px(ctx, ox + 8, 11 - bob, 8, 3, '#2b0a0a')
+  px(ctx, ox + 11, 12 - bob, 2, 4, '#e74c3c')
+}
+
+// Drakula — jubah hitam, kerah tinggi, kulit pucat
+function drawGhostDrakula(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#e8dcc8'
+  const cloak = '#2a1030'
+  const cloakDark = '#1c0820'
+  const bob = step ? 1 : 0
+
+  // Jubah ekor
+  px(ctx, ox + 6, 22 - bob, 12, 2, cloakDark)
+
+  // Jubah badan
+  px(ctx, ox + 4, 9 - bob, 16, 14, OUTLINE)
+  px(ctx, ox + 5, 9 - bob, 14, 14, cloak)
+  // Kerah tinggi
+  px(ctx, ox + 4, 6 - bob, 4, 8, cloakDark)
+  px(ctx, ox + 16, 6 - bob, 4, 8, cloakDark)
+
+  // Dasi merah
+  px(ctx, ox + 11, 10 - bob, 2, 6, '#c0392b')
+
+  // Kepala
+  px(ctx, ox + 6, 1 - bob, 12, 10, OUTLINE)
+  px(ctx, ox + 7, 2 - bob, 10, 8, skin)
+
+  // Rambut rapi ke belakang
+  px(ctx, ox + 6, 1 - bob, 12, 3, '#1a1a1a')
+
+  // Mata merah
+  px(ctx, ox + 9, 5 - bob, 2, 2, '#e63946')
+  px(ctx, ox + 14, 5 - bob, 2, 2, '#e63946')
+
+  // Kumis tipis
+  px(ctx, ox + 9, 8 - bob, 7, 1, '#1a1a1a')
+}
+
+// Vampir — vampir betina, rambut gelap, taring, gaun merah
+function drawGhostVampir(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#f0dcd0'
+  const dress = '#8e1a2a'
+  const dressDark = '#6a1220'
+  const hair = '#2a0a0a'
+  const bob = step ? 1 : 0
+
+  // Gaun ekor
+  px(ctx, ox + 6, 22 - bob, 12, 3, dressDark)
+
+  // Gaun panjang
+  px(ctx, ox + 4, 11 - bob, 16, 12, OUTLINE)
+  px(ctx, ox + 5, 11 - bob, 14, 12, dress)
+  // Belahan gaun
+  px(ctx, ox + 11, 14 - bob, 2, 8, dressDark)
+
+  // Tangan
+  px(ctx, ox + 4, 10 - bob, 2, 8, skin)
+  px(ctx, ox + 18, 10 - bob, 2, 8, skin)
+
+  // Kepala
+  px(ctx, ox + 6, 1 - bob, 12, 11, OUTLINE)
+  px(ctx, ox + 7, 2 - bob, 10, 9, skin)
+
+  // Rambut gelap panjang
+  px(ctx, ox + 5, 0 - bob, 14, 4, hair)
+  px(ctx, ox + 4, 2 - bob, 2, 8, hair)
+  px(ctx, ox + 18, 2 - bob, 2, 8, hair)
+
+  // Mata
+  px(ctx, ox + 9, 5 - bob, 2, 2, '#8b0000')
+  px(ctx, ox + 14, 5 - bob, 2, 2, '#8b0000')
+
+  // Mulut + taring
+  px(ctx, ox + 9, 9 - bob, 6, 2, '#4a0a0a')
+  px(ctx, ox + 10, 9 - bob, 1, 2, '#f8f8f8')
+  px(ctx, ox + 13, 9 - bob, 1, 2, '#f8f8f8')
+}
+
+// Buto Ijo — 32x32, raksasa hijau, gendut, bertaring
+function drawGhostButoIjo(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#4f9f4f'
+  const skinDark = '#3a7a3a'
+  const cloth = '#2f4a2f'
+  const legLift = step ? 1 : 0
+
+  px(ctx, ox + 8, 30, 16, 2, 'rgba(0,0,0,0.3)')
+
+  // Kaki gede
+  px(ctx, ox + 6, 24, 8, 8, OUTLINE)
+  px(ctx, ox + 18, 24, 8, 8, OUTLINE)
+  px(ctx, ox + 7, 24, 6, 8 - legLift, skinDark)
+  px(ctx, ox + 19, 24, 6, 8 + legLift, skinDark)
+
+  // Badan gendut hijau
+  px(ctx, ox + 2, 14, 28, 12, OUTLINE)
+  px(ctx, ox + 4, 14, 24, 12, skin)
+  // Perut
+  px(ctx, ox + 8, 18, 16, 8, skinDark)
+  // Cawat
+  px(ctx, ox + 6, 24, 20, 3, cloth)
+
+  // Tangan besar
+  px(ctx, ox + 2, 12, 4, 10, skin)
+  px(ctx, ox + 26, 12, 4, 10, skin)
+
+  // Kepala
+  px(ctx, ox + 7, 2, 18, 13, OUTLINE)
+  px(ctx, ox + 9, 2, 14, 11, skin)
+
+  // Rambut ikal
+  px(ctx, ox + 7, 1, 18, 3, '#1a3a1a')
+  px(ctx, ox + 9, 0, 3, 2, '#1a3a1a')
+  px(ctx, ox + 20, 0, 3, 2, '#1a3a1a')
+
+  // Mata melotot
+  px(ctx, ox + 11, 5, 4, 3, '#f1c40f')
+  px(ctx, ox + 19, 5, 4, 3, '#f1c40f')
+  px(ctx, ox + 12, 5, 2, 2, '#1a1a1a')
+  px(ctx, ox + 20, 5, 2, 2, '#1a1a1a')
+
+  // Mulut lebar + taring
+  px(ctx, ox + 10, 11, 13, 4, '#2b0a0a')
+  px(ctx, ox + 12, 10, 2, 2, '#f8f8f8')
+  px(ctx, ox + 19, 10, 2, 2, '#f8f8f8')
+  px(ctx, ox + 12, 15, 2, 2, '#f8f8f8')
+  px(ctx, ox + 19, 15, 2, 2, '#f8f8f8')
 }

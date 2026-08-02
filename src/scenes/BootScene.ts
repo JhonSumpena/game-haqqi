@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { generateCharacterAtlases, generateVehicleTextures, generateCosmeticAtlases, generateNpcTextures } from '../sprites'
+import { generateCharacterAtlases, generateVehicleTextures, generateCosmeticAtlases, generateNpcTextures, generateDodoTexture } from '../sprites'
 import { generateItemTextures, generateCoinTexture } from '../items'
 import { generateRoadTextures } from '../road'
 import { MUSIC_FILES } from '../audio'
@@ -45,6 +45,11 @@ export class BootScene extends Phaser.Scene {
     this.load.image('tile_dirt', 'assets/kenney_rpg-urban-pack/Tiles/tile_0382.png')
     // Pagar
     this.load.image('tile_fence', 'assets/kenney_rpg-urban-pack/Tiles/tile_0001.png')
+
+    // Gambar menu + karakter (asset user)
+    this.load.image('lobby_bg', 'assets/img/lobby.png')
+    this.load.image('portrait_haqi', 'assets/img/haqi.png')
+    this.load.image('portrait_shaka', 'assets/img/shaka.png')
   }
 
   create() {
@@ -54,6 +59,7 @@ export class BootScene extends Phaser.Scene {
     generateCosmeticAtlases(this)
     // NPC pedagang (kakek Jakarta)
     generateNpcTextures(this)
+    generateDodoTexture(this)
     // Kendaraan decor (mobil, motor, sepeda)
     generateVehicleTextures(this)
     // Sprite item healing (procedural — gerobak cimol, es teler, dll)

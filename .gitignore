@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Musik mentah (duplikat, sudah di-copy ke public/assets/music/)
+/Mystery Music (No Copyright) - Signal To Noise by @ScottBuckley (1).mp3

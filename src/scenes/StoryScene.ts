@@ -115,6 +115,12 @@ export class StoryScene extends Phaser.Scene {
     const startIdx = this.registry.get('chapter') ?? 0
     this.chapterIndex = startIdx
 
+    // Mode adventure — skip cutscene, langsung ke Game
+    if (this.registry.get('mode') === 'adventure') {
+      this.scene.start('Game')
+      return
+    }
+
     const chapter = CHAPTERS[this.chapterIndex]
     if (!chapter) {
       this.scene.start('Game')

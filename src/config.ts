@@ -38,6 +38,60 @@ export const ARMORS: Armor[] = [
   { id: 'besi', name: 'Baju Zirah', reduction: 0.55, color: 0x9aa5b1, price: 120 },
 ]
 
+// ===== Job system — semua karakter bisa semua job =====
+// Stat dasar per job. Tiap level-up kasih +2 stat point buat alokasi manual.
+export interface Job {
+  id: string
+  name: string
+  baseStr: number
+  baseAgi: number
+  baseLuck: number
+  baseVit: number
+  attackType: 'melee' | 'ranged'
+  color: number
+  desc: string
+}
+
+export const JOBS: Job[] = [
+  {
+    id: 'fighter',
+    name: 'Fighter',
+    baseStr: 5, baseAgi: 2, baseLuck: 1, baseVit: 4,
+    attackType: 'melee',
+    color: 0xc0392b,
+    desc: 'Tank garis depan. Damage tinggi, HP tebal, kuat nahan serangan. Cocok buat pemula.',
+  },
+  {
+    id: 'assassin',
+    name: 'Assassin',
+    baseStr: 2, baseAgi: 5, baseLuck: 3, baseVit: 2,
+    attackType: 'melee',
+    color: 0x8e44ad,
+    desc: 'Pembunuh senyap. Serangan cepat, crit tinggi, gerak lincah. Kalahkan musuh sebelum sempat balas.',
+  },
+  {
+    id: 'archer',
+    name: 'Archer',
+    baseStr: 2, baseAgi: 4, baseLuck: 2, baseVit: 2,
+    attackType: 'ranged',
+    color: 0x27ae60,
+    desc: 'Penembak jitu. Serang dari jauh pakai panah, aman dari bahaya. Gesit + AGI tinggi buat kabur.',
+  },
+]
+
+// Job default tiap karakter (bisa diganti)
+export const HERO_DEFAULT_JOBS: Record<string, string> = {
+  haqi: 'fighter',
+  shaka: 'assassin',
+  nafis: 'archer',
+}
+
+// Helper: ambil job by id (fallback fighter)
+export function getJob(id?: string): Job {
+  return JOBS.find((j) => j.id === id) ?? JOBS[0]
+}
+
+
 // Kosmetik superhero — ubah tampilan hero (digambar procedural, aman copyright)
 export interface Cosmetic {
   id: string
@@ -104,6 +158,14 @@ export const LOCATIONS: ChapterLocation[] = [
   { chapter: 7, name: 'Sarang Zombie — Boss!', theme: 'sarang' },
 ]
 
+// ===== Mode Adventure (endless) =====
+// Bab 1-8 (tutorial) selesai → masuk adventure. Tiap floor map procedural baru,
+// makin dalam makin susah. Gold/XP/level kepikul terus.
+export const ADVENTURE_BOSS_EVERY = 5 // boss tiap floor kelipatan 5
+export const ADVENTURE_FLOOR_MIN = 36 // ukuran map min tile
+export const ADVENTURE_FLOOR_MAX = 52 // ukuran map max tile
+
+
 // Save data
 // Field baru (xp/level/gold/armor/cosmetic/ownedCosmetics) optional —
 // save lama ga punya, GameScene kasih default
@@ -119,6 +181,15 @@ export interface SaveData {
   armorId?: string
   cosmeticId?: string
   ownedCosmetics?: string[]
+  // Mode adventure
+  mode?: 'tutorial' | 'adventure'
+  floor?: number
+  // Job system
+  jobId?: string
+  statPoints?: number
+  stats?: { str: number; agi: number; luck: number; vit: number }
+  // Hero yang dipilih untuk mode adventure (dari MenuScene picker)
+  adventureHero?: string
 }
 
 export const SAVE_KEY = 'haqi_game_save_v1'

@@ -1,10 +1,11 @@
 import Phaser from 'phaser'
-import { TILE_SIZE, DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, ARMORS, loadSave, saveGame } from '../config'
+import { TILE_SIZE, DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, ARMORS, JOBS, loadSave, saveGame, ADVENTURE_BOSS_EVERY, getJob } from '../config'
 import type { SaveData } from '../config'
 import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS, LABELS, SPAWN_POINT, EXIT_POINT } from '../maps/jagakarsa_layout'
 import { MusicManager, CHAPTER_MUSIC } from '../audio'
 import type { MusicTheme } from '../audio'
-import { spawnItems, dropCoins } from '../items'
+import { spawnItems, dropCoins, spawnChests } from '../items'
+import { generateAdventureMap } from '../maps/adventure_gen'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
 import { SHOP_ITEMS, buyItem, isOwned, canAfford } from '../shop'
 import { levelFromXp, xpForLevel, statBonus } from '../progression'
@@ -31,6 +32,7 @@ interface HeroObj extends Phaser.Physics.Arcade.Sprite {
 // Jenis zombie — tiap jenis beda texture, stat, dan ukuran
 interface ZombieType {
   key: string
+  name: string // label di atas kepala
   weight: number // peluang spawn relatif
   minChapter: number // baru muncul dari bab ini
   hp: number
@@ -42,11 +44,13 @@ interface ZombieType {
   color: number // warna tint dasar
   xp: number // XP kasih pas mati
   gold: [number, number] // range gold drop
+  alpha?: number // hantu transparan
 }
 
 const ZOMBIE_TYPES: ZombieType[] = [
   {
     key: 'zombie',
+    name: 'Zombie',
     weight: 5,
     minChapter: 0,
     hp: 2,
@@ -61,6 +65,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
   },
   {
     key: 'zombie_runner',
+    name: 'Runner',
     weight: 2,
     minChapter: 1,
     hp: 2,
@@ -75,6 +80,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
   },
   {
     key: 'zombie_brute',
+    name: 'Brute',
     weight: 1,
     minChapter: 3,
     hp: 5,
@@ -87,6 +93,116 @@ const ZOMBIE_TYPES: ZombieType[] = [
     xp: 60,
     gold: [10, 15],
   },
+  // ===== Hantu — musuh dari dunia lain =====
+  {
+    key: 'ghost_pocong',
+    name: 'Pocong',
+    weight: 3,
+    minChapter: 1,
+    hp: 3,
+    speed: [50, 80],
+    damage: 1,
+    scale: DISPLAY_TILE / 24,
+    bodySize: 24,
+    barW: 24,
+    color: 0xe8e8f0,
+    xp: 15,
+    gold: [2, 4],
+    alpha: 0.9,
+  },
+  {
+    key: 'ghost_tuyul',
+    name: 'Tuyul',
+    weight: 2,
+    minChapter: 2,
+    hp: 2,
+    speed: [65, 100],
+    damage: 1,
+    scale: DISPLAY_TILE / 20,
+    bodySize: 18,
+    barW: 20,
+    color: 0xc97b4a,
+    xp: 12,
+    gold: [1, 3],
+    alpha: 0.9,
+  },
+  {
+    key: 'ghost_kunti',
+    name: 'Kunti',
+    weight: 2,
+    minChapter: 4,
+    hp: 4,
+    speed: [85, 120],
+    damage: 2,
+    scale: DISPLAY_TILE / 24,
+    bodySize: 22,
+    barW: 22,
+    color: 0xffffff,
+    xp: 25,
+    gold: [3, 6],
+    alpha: 0.85,
+  },
+  {
+    key: 'ghost_buto_ijo',
+    name: 'Buto Ijo',
+    weight: 1,
+    minChapter: 5,
+    hp: 8,
+    speed: [30, 45],
+    damage: 3,
+    scale: DISPLAY_TILE / 32,
+    bodySize: 34,
+    barW: 40,
+    color: 0x6fbf6f,
+    xp: 50,
+    gold: [8, 12],
+  },
+  {
+    key: 'ghost_kuyang',
+    name: 'Kuyang',
+    weight: 1,
+    minChapter: 6,
+    hp: 5,
+    speed: [70, 100],
+    damage: 2,
+    scale: DISPLAY_TILE / 24,
+    bodySize: 22,
+    barW: 22,
+    color: 0xd8b4a0,
+    xp: 30,
+    gold: [4, 7],
+    alpha: 0.85,
+  },
+  {
+    key: 'ghost_drakula',
+    name: 'Drakula',
+    weight: 1,
+    minChapter: 6,
+    hp: 6,
+    speed: [55, 85],
+    damage: 2,
+    scale: DISPLAY_TILE / 24,
+    bodySize: 24,
+    barW: 26,
+    color: 0x8a5fa8,
+    xp: 35,
+    gold: [5, 8],
+  },
+  {
+    key: 'ghost_vampir',
+    name: 'Vampir',
+    weight: 1,
+    minChapter: 7,
+    hp: 7,
+    speed: [75, 110],
+    damage: 3,
+    scale: DISPLAY_TILE / 24,
+    bodySize: 24,
+    barW: 26,
+    color: 0xc0392b,
+    xp: 45,
+    gold: [6, 10],
+  },
 ]
 
 export class GameScene extends Phaser.Scene {
@@ -96,19 +212,21 @@ export class GameScene extends Phaser.Scene {
   private player!: HeroObj
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys
   private attackKey!: Phaser.Input.Keyboard.Key
+  private statsKey!: Phaser.Input.Keyboard.Key
   private joystickBase!: Phaser.GameObjects.Arc
   private joystickKnob!: Phaser.GameObjects.Arc
   private joystickActive = false
   private joystickPointerId: number | null = null
   private moveVec = { x: 0, y: 0 }
+  private targetMoveVec = { x: 0, y: 0 }
   private hpTexts: Phaser.GameObjects.Graphics[] = []
   private zombieBars: Phaser.GameObjects.Graphics[] = []
   private exitPoint: { x: number; y: number } = { x: 0, y: 0 }
   private exitZone!: Phaser.GameObjects.Zone
   private weaponKey!: string
   private gameWon = false
-  private lastAttackTime = 0
   private items: Phaser.GameObjects.Image[] = []
+  private chests: Phaser.GameObjects.Image[] = []
   private currentMusic: MusicTheme | null = null
   private _animTimer = 0
   private onAttackBtnDown: (() => void) | null = null
@@ -127,6 +245,7 @@ export class GameScene extends Phaser.Scene {
   // HUD panel kiri atas (ala Pocket Rogues)
   private hudHpBar!: Phaser.GameObjects.Graphics
   private hudXpBar!: Phaser.GameObjects.Graphics
+  private hudGoldText!: Phaser.GameObjects.Text
   private hudBar = { x: 0, y: 0, w: 0, h: 0 }
   // Progresi RPG
   private xp = 0
@@ -140,6 +259,15 @@ export class GameScene extends Phaser.Scene {
   private shopOpen = false
   private shopNear = false // player dalam radius NPC (anti reopen instan)
   private shopCooldown = 0 // timestamp anti re-open setelah close
+  private dodoNpc: Phaser.Physics.Arcade.Sprite | null = null
+  private dodoNear = false
+  // Mode adventure (endless) + job system
+  private mode: 'tutorial' | 'adventure' = 'tutorial'
+  private floor = 0
+  private jobId = 'fighter'
+  private statPoints = 0
+  private stats = { str: 0, agi: 0, luck: 0, vit: 0 }
+  private adventureHero = 'haqi'
 
   constructor() {
     super('Game')
@@ -157,6 +285,14 @@ export class GameScene extends Phaser.Scene {
 
     this.weaponKey = save?.weaponId ?? 'stick'
     this.gameWon = false
+    // Reset input state — scene.restart() pake instance sama, kalo ga di-reset
+    // moveVec lama nyangkut → hero jalan sendiri pas map kebuka
+    this.moveVec.x = 0
+    this.moveVec.y = 0
+    this.targetMoveVec.x = 0
+    this.targetMoveVec.y = 0
+    this.joystickActive = false
+    this.joystickPointerId = null
     // Progresi RPG — save lama ga punya field, kasih default
     this.xp = save?.xp ?? 0
     this.level = save?.level ?? 1
@@ -164,6 +300,13 @@ export class GameScene extends Phaser.Scene {
     this.armorId = save?.armorId ?? 'none'
     this.cosmeticId = save?.cosmeticId ?? 'none'
     this.ownedCosmetics = save?.ownedCosmetics ?? []
+    // Mode adventure + job
+    this.mode = save?.mode ?? 'tutorial'
+    this.floor = save?.floor ?? 0
+    this.jobId = save?.jobId ?? 'fighter'
+    this.statPoints = save?.statPoints ?? 0
+    this.stats = save?.stats ?? { str: 0, agi: 0, luck: 0, vit: 0 }
+    this.adventureHero = save?.adventureHero ?? 'haqi'
     // Level dari total XP bisa beda sama save lama — sync
     const computed = levelFromXp(this.xp)
     if (computed > this.level) this.level = computed
@@ -174,10 +317,29 @@ export class GameScene extends Phaser.Scene {
     this.hpTexts = []
     this.zombieBars = []
     this.coins = []
+    this.chests = []
 
     const location = LOCATIONS[this.chapter]
     const cssH = this.scale.displaySize.height || 1
     this.uiScale = this.scale.height / cssH
+
+    // Adventure mode → generate map procedural (Ciracas theme), tutorial → static Jagakarsa
+    if (this.mode === 'adventure') {
+      const gen = generateAdventureMap(this.floor)
+      this.mapCols = gen.cols
+      this.mapRows = gen.rows
+      this.roadMask = gen.roadMask
+      this.buildings = gen.buildings
+      this.mapLabels = gen.labels
+      this.spawnPoint = { x: gen.spawn.x * DISPLAY_TILE, y: gen.spawn.y * DISPLAY_TILE }
+      this.exitPoint = { x: gen.exit.x * DISPLAY_TILE, y: gen.exit.y * DISPLAY_TILE }
+    } else {
+      this.mapCols = MAP_COLS
+      this.mapRows = MAP_ROWS
+      this.roadMask = ROAD_MASK
+      this.buildings = BUILDINGS
+      this.mapLabels = LABELS
+    }
     this.buildMap(location.theme)
 
     // Musik bab sesuai tema
@@ -186,7 +348,8 @@ export class GameScene extends Phaser.Scene {
     MusicManager.play(this, musicTheme)
 
     // Spawn player
-    const mainHero = HEROES[0] // Haqi selalu main
+    // Adventure mode: hero terpilih dari MenuScene picker (solo, ga party)
+    const mainHero = this.mode === 'adventure' ? (HEROES.find((h) => h.id === this.adventureHero) ?? HEROES[0]) : HEROES[0]
     this.player = this.createHero(mainHero, this.spawnPoint.x, this.spawnPoint.y)
     // Level bonus: HP & damage tambahan dari level
     if (this.level > 1) {
@@ -197,16 +360,18 @@ export class GameScene extends Phaser.Scene {
     }
     this.heroes.push(this.player)
 
-    // Party member: Nafis dari bab 3, Shaka dari bab 7
-    if (this.chapter >= 3) {
-      const nafis = HEROES[1]
-      const n = this.createHero(nafis, this.spawnPoint.x - 50, this.spawnPoint.y)
-      this.heroes.push(n)
-    }
-    if (this.chapter >= 7) {
-      const shaka = HEROES[2]
-      const s = this.createHero(shaka, this.spawnPoint.x + 50, this.spawnPoint.y)
-      this.heroes.push(s)
+    // Party member: Nafis dari bab 3, Shaka dari bab 7 — TUTORIAL aja, adventure solo
+    if (this.mode !== 'adventure') {
+      if (this.chapter >= 3) {
+        const nafis = HEROES[1]
+        const n = this.createHero(nafis, this.spawnPoint.x - 50, this.spawnPoint.y)
+        this.heroes.push(n)
+      }
+      if (this.chapter >= 7) {
+        const shaka = HEROES[2]
+        const s = this.createHero(shaka, this.spawnPoint.x + 50, this.spawnPoint.y)
+        this.heroes.push(s)
+      }
     }
 
     // Exit zone (exitPoint dari data bab, fallback global)
@@ -239,6 +404,7 @@ export class GameScene extends Phaser.Scene {
     // Keyboard
     this.cursors = this.input.keyboard!.createCursorKeys()
     this.attackKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE)
+    this.statsKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.S)
 
     // Virtual joystick (mobile/tablet)
     this.createJoystick()
@@ -261,9 +427,12 @@ export class GameScene extends Phaser.Scene {
 
     // Item healing jalanan Jakarta (5-8 per bab, random di road)
     this.items = spawnItems(this, 7 + Math.floor(Math.random() * 4), this.spawnPoint, this.exitPoint)
+    // Chest harta karun — 2-3 per map
+    this.chests = spawnChests(this, 2 + Math.floor(Math.random() * 2), this.spawnPoint, this.exitPoint)
 
     // Shop NPC — kakek pedagang di road dekat spawn (jauh dari exit)
     this.spawnShopNpc()
+    this.spawnDodoNpc()
 
     // UI
     this.updateHpUI()
@@ -285,10 +454,16 @@ export class GameScene extends Phaser.Scene {
   private mapHeight = 0
   private spawnPoint = { x: 0, y: 0 }
   private exitArrow!: Phaser.GameObjects.Text
+  // Map data — instance fields biar bisa diganti procedural (adventure mode)
+  private mapCols = MAP_COLS
+  private mapRows = MAP_ROWS
+  private roadMask = ROAD_MASK
+  private buildings = BUILDINGS
+  private mapLabels = LABELS
 
   private buildMap(theme: string) {
-    const cols = MAP_COLS
-    const rows = MAP_ROWS
+    const cols = this.mapCols
+    const rows = this.mapRows
     this.mapWidth = cols * DISPLAY_TILE
     this.mapHeight = rows * DISPLAY_TILE
 
@@ -312,7 +487,7 @@ export class GameScene extends Phaser.Scene {
     const floorVariation = this.add.graphics().setDepth(0.5)
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
-        if (ROAD_MASK[ty * cols + tx] !== '1') continue
+        if (this.roadMask[ty * cols + tx] !== '1') continue
         const r = Math.random()
         if (r < 0.06) {
           floorVariation.fillStyle(0x4a7c59, 0.5)
@@ -329,25 +504,25 @@ export class GameScene extends Phaser.Scene {
     const roadRun = (tx: number, ty: number) => {
       // panjang run horizontal & vertikal lewat tile ini
       let h = 1
-      for (let x = tx - 1; x >= 0 && ROAD_MASK[ty * cols + x] === '1'; x--) h++
-      for (let x = tx + 1; x < cols && ROAD_MASK[ty * cols + x] === '1'; x++) h++
+      for (let x = tx - 1; x >= 0 && this.roadMask[ty * cols + x] === '1'; x--) h++
+      for (let x = tx + 1; x < cols && this.roadMask[ty * cols + x] === '1'; x++) h++
       let v = 1
-      for (let y = ty - 1; y >= 0 && ROAD_MASK[y * cols + tx] === '1'; y--) v++
-      for (let y = ty + 1; y < rows && ROAD_MASK[y * cols + tx] === '1'; y++) v++
+      for (let y = ty - 1; y >= 0 && this.roadMask[y * cols + tx] === '1'; y--) v++
+      for (let y = ty + 1; y < rows && this.roadMask[y * cols + tx] === '1'; y++) v++
       return { h, v }
     }
     const roadMarks = this.add.graphics().setDepth(0.6)
     const sidewalkG = this.add.graphics().setDepth(0.55)
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
-        if (ROAD_MASK[ty * cols + tx] !== '1') continue
+        if (this.roadMask[ty * cols + tx] !== '1') continue
         const { h, v } = roadRun(tx, ty)
         const mainRoad = h >= 2 || v >= 2
         if (!mainRoad) continue // gang 1-tile: polos
-        const up = ty > 0 && ROAD_MASK[(ty - 1) * cols + tx] === '1'
-        const down = ty < rows - 1 && ROAD_MASK[(ty + 1) * cols + tx] === '1'
-        const left = tx > 0 && ROAD_MASK[ty * cols + tx - 1] === '1'
-        const right = tx < cols - 1 && ROAD_MASK[ty * cols + tx + 1] === '1'
+        const up = ty > 0 && this.roadMask[(ty - 1) * cols + tx] === '1'
+        const down = ty < rows - 1 && this.roadMask[(ty + 1) * cols + tx] === '1'
+        const left = tx > 0 && this.roadMask[ty * cols + tx - 1] === '1'
+        const right = tx < cols - 1 && this.roadMask[ty * cols + tx + 1] === '1'
         const x = tx * DISPLAY_TILE
         const y = ty * DISPLAY_TILE
         // Zebra cross di persimpangan (4 arah)
@@ -392,7 +567,7 @@ export class GameScene extends Phaser.Scene {
     this.wallsLayer = this.physics.add.staticGroup()
 
     // Building rects dari OSM — render via helper (tipe bangunan deterministic)
-    BUILDINGS.forEach((b) => {
+    this.buildings.forEach((b) => {
       const px = b.x * DISPLAY_TILE
       const py = b.y * DISPLAY_TILE
       const pw = b.w * DISPLAY_TILE
@@ -526,8 +701,8 @@ export class GameScene extends Phaser.Scene {
     const decorLayer = this.add.container().setDepth(3)
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
-        if (ROAD_MASK[ty * cols + tx] === '1') continue
-        const insideBuilding = BUILDINGS.some((b) => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h)
+        if (this.roadMask[ty * cols + tx] === '1') continue
+        const insideBuilding = this.buildings.some((b) => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h)
         if (insideBuilding) continue
 
         const r = Math.random()
@@ -542,7 +717,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Label nama jalan asli (Jalan SMP 258, Gang Cempaka, dll)
-    LABELS.forEach((l) => {
+    this.mapLabels.forEach((l) => {
       this.add
         .text(l.x * DISPLAY_TILE + DISPLAY_TILE / 2, l.y * DISPLAY_TILE + DISPLAY_TILE / 2, l.text, {
           fontFamily: '"Pixelify Sans", sans-serif',
@@ -557,15 +732,18 @@ export class GameScene extends Phaser.Scene {
     })
 
     // Spawn & exit dari OSM: rumah Haqi di Gang Garuda, exit ke arah Jalan SMP 258
-    // Spawn/exit per bab — override global biar alur map cocok story
-    const loc = LOCATIONS[this.chapter]
-    const sp = loc.spawn ?? SPAWN_POINT
-    // Exit: fixed kalo bab punya (bab 0 → Rumah Haqi), selainnya random per bab
-    // biar ga selalu pojok kanan atas — pilih tile road di tepi map yang reachable
-    let ex = loc.exit ?? EXIT_POINT
-    if (!loc.exit) ex = this.pickRandomExit(sp)
-    this.spawnPoint = { x: sp.x * DISPLAY_TILE, y: sp.y * DISPLAY_TILE }
-    this.exitPoint = { x: ex.x * DISPLAY_TILE, y: ex.y * DISPLAY_TILE }
+    // Spawn/exit per bab — override global biar alur map cocok story.
+    // Adventure mode: spawn/exit uda di-set dari generator, skip override.
+    if (this.mode !== 'adventure') {
+      const loc = LOCATIONS[this.chapter]
+      const sp = loc.spawn ?? SPAWN_POINT
+      // Exit: fixed kalo bab punya (bab 0 → Rumah Haqi), selainnya random per bab
+      // biar ga selalu pojok kanan atas — pilih tile road di tepi map yang reachable
+      let ex = loc.exit ?? EXIT_POINT
+      if (!loc.exit) ex = this.pickRandomExit(sp)
+      this.spawnPoint = { x: sp.x * DISPLAY_TILE, y: sp.y * DISPLAY_TILE }
+      this.exitPoint = { x: ex.x * DISPLAY_TILE, y: ex.y * DISPLAY_TILE }
+    }
 
     // Kendaraan decor: mobil/motor/sepeda parkir di tile non-road dekat jalan
     const vehicleKeys = ['vehicle_car_red', 'vehicle_car_blue', 'vehicle_car_yellow', 'vehicle_motor', 'vehicle_bike']
@@ -581,11 +759,13 @@ export class GameScene extends Phaser.Scene {
         for (let dx = -1; dx <= 1; dx++) {
           const nx = tx + dx
           const ny = ty + dy
-          if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && ROAD_MASK[ny * cols + nx] === '1') return true
+          if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && this.roadMask[ny * cols + nx] === '1') return true
         }
       }
       return false
     }
+    const sp = this.mode === 'adventure' ? { x: this.spawnPoint.x / DISPLAY_TILE, y: this.spawnPoint.y / DISPLAY_TILE } : (LOCATIONS[this.chapter].spawn ?? SPAWN_POINT)
+    const ex = this.mode === 'adventure' ? { x: this.exitPoint.x / DISPLAY_TILE, y: this.exitPoint.y / DISPLAY_TILE } : (LOCATIONS[this.chapter].exit ?? EXIT_POINT)
     const farFromSpawnExit = (tx: number, ty: number) => {
       const d1 = Math.abs(tx - sp.x) + Math.abs(ty - sp.y)
       const d2 = Math.abs(tx - ex.x) + Math.abs(ty - ex.y)
@@ -595,8 +775,8 @@ export class GameScene extends Phaser.Scene {
     this.vehicleColliders = this.physics.add.staticGroup()
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
-        if (ROAD_MASK[ty * cols + tx] === '1') continue
-        const insideBuilding = BUILDINGS.some((b) => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h)
+        if (this.roadMask[ty * cols + tx] === '1') continue
+        const insideBuilding = this.buildings.some((b) => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h)
         if (insideBuilding) continue
         if (!nearRoad(tx, ty)) continue
         if (!farFromSpawnExit(tx, ty)) continue
@@ -605,10 +785,10 @@ export class GameScene extends Phaser.Scene {
         const key = vehicleKeys[Math.floor(Math.random() * vehicleKeys.length)]
         const size = vehicleSizes[key]
         // Orientasi: sejajar arah jalan — cek neighbor road vertikal/horizontal
-        const up = ty > 0 && ROAD_MASK[(ty - 1) * cols + tx] === '1'
-        const down = ty < rows - 1 && ROAD_MASK[(ty + 1) * cols + tx] === '1'
-        const left = tx > 0 && ROAD_MASK[ty * cols + tx - 1] === '1'
-        const right = tx < cols - 1 && ROAD_MASK[ty * cols + tx + 1] === '1'
+        const up = ty > 0 && this.roadMask[(ty - 1) * cols + tx] === '1'
+        const down = ty < rows - 1 && this.roadMask[(ty + 1) * cols + tx] === '1'
+        const left = tx > 0 && this.roadMask[ty * cols + tx - 1] === '1'
+        const right = tx < cols - 1 && this.roadMask[ty * cols + tx + 1] === '1'
         const verticalRoad = up || down
         const horizontalRoad = left || right
         // Jangan spawn di tile yang semua arahnya road (persimpangan/gorong-gorong) — bikin stuck
@@ -660,8 +840,8 @@ export class GameScene extends Phaser.Scene {
 
   // Cek tile jalan (road mask dari OSM)
   private isRoadTile(tx: number, ty: number): boolean {
-    if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return false
-    return ROAD_MASK[ty * MAP_COLS + tx] === '1'
+    if (tx < 0 || ty < 0 || tx >= this.mapCols || ty >= this.mapRows) return false
+    return this.roadMask[ty * this.mapCols + tx] === '1'
   }
 
   // Cek tile punya tetangga road (dipakai buat kategorisasi bangunan)
@@ -677,9 +857,9 @@ export class GameScene extends Phaser.Scene {
   // Exit random per bab: pilih tile road di tepi map yang reachable dari spawn (BFS),
   // jauh dari spawn biar ga langsung ketemu pintu keluar
   private pickRandomExit(spawnTile: { x: number; y: number }) {
-    const cols = MAP_COLS
-    const rows = MAP_ROWS
-    const road = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && ROAD_MASK[y * cols + x] === '1'
+    const cols = this.mapCols
+    const rows = this.mapRows
+    const road = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && this.roadMask[y * cols + x] === '1'
     // BFS dari spawn — cari semua tile road reachable
     const dist = new Map<number, number>()
     const q: number[] = [spawnTile.y * cols + spawnTile.x]
@@ -716,7 +896,7 @@ export class GameScene extends Phaser.Scene {
     }
     // Pilih arah tepi yang punya kandidat, lalu kandidat acak di dalamnya
     const valid = edges.filter((e) => e.length > 0)
-    if (!valid.length) return { x: EXIT_POINT.x, y: EXIT_POINT.y }
+    if (!valid.length) return { x: this.exitPoint.x, y: this.exitPoint.y }
     const edge = valid[Math.floor(Math.random() * valid.length)]
     const pick = edge[Math.floor(Math.random() * edge.length)]
     return { x: pick.x, y: pick.y }
@@ -759,6 +939,32 @@ export class GameScene extends Phaser.Scene {
     spr.setData('baseMaxHp', heroDef.hp)
     spr.setData('baseDamage', heroDef.damage)
 
+    // ===== Job stat mapping — STR/AGI/LUCK/VIT dari job base + stat points =====
+    const job = getJob(this.jobId)
+    const s = this.stats
+    // VIT → HP: base hero + VIT*2 + level bonus
+    const levelBonus = statBonus(this.level)
+    const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
+    spr.maxHp = maxHp
+    spr.hp = maxHp
+    // STR → damage: base weapon damage + STR + level bonus
+    spr.damage = heroDef.damage + job.baseStr + s.str + levelBonus.damage
+    // AGI → speed + attack speed (attack cooldown makin kecil)
+    const moveSpeed = heroDef.speed + job.baseAgi * 3 + s.agi * 2
+    spr.setData('moveSpeed', moveSpeed)
+    // Attack speed: base 700ms, AGI ngurangin 25ms per point (min 250ms)
+    const attackCd = Math.max(250, 700 - (job.baseAgi + s.agi) * 25)
+    spr.setData('attackCd', attackCd)
+    spr.setData('attackTimer', 0)
+    // LUCK → crit chance (base 5% + LUCK*2%) + gold bonus
+    const critChance = Math.min(50, 5 + (job.baseLuck + s.luck) * 2)
+    spr.setData('critChance', critChance)
+    spr.setData('luckGold', job.baseLuck + s.luck)
+    spr.setData('attackType', job.attackType)
+    // Ranged attack: panah terbang, damage 80% melee tapi range jauh
+    spr.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
+    spr.setData('attackDamage', spr.damage)
+
     return spr
   }
 
@@ -769,8 +975,8 @@ export class GameScene extends Phaser.Scene {
     const exitTx = Math.floor(this.exitPoint.x / DISPLAY_TILE)
     const exitTy = Math.floor(this.exitPoint.y / DISPLAY_TILE)
     const candidates: { tx: number; ty: number }[] = []
-    for (let ty = 2; ty < MAP_ROWS - 2; ty++) {
-      for (let tx = 2; tx < MAP_COLS - 2; tx++) {
+    for (let ty = 2; ty < this.mapRows - 2; ty++) {
+      for (let tx = 2; tx < this.mapCols - 2; tx++) {
         if (!this.isRoadTile(tx, ty)) continue
         const dS = Math.abs(tx - spawnTx) + Math.abs(ty - spawnTy)
         const dE = Math.abs(tx - exitTx) + Math.abs(ty - exitTy)
@@ -810,6 +1016,59 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(60)
     this.shopNpc = npc
+  }
+
+  // NPC Mang DODO — ganti job. Posisi road tile dekat spawn, beda dari shop
+  private spawnDodoNpc() {
+    const spawnTx = Math.floor(this.spawnPoint.x / DISPLAY_TILE)
+    const spawnTy = Math.floor(this.spawnPoint.y / DISPLAY_TILE)
+    const exitTx = Math.floor(this.exitPoint.x / DISPLAY_TILE)
+    const exitTy = Math.floor(this.exitPoint.y / DISPLAY_TILE)
+    const shopTile = this.shopNpc
+      ? { tx: Math.floor(this.shopNpc.x / DISPLAY_TILE), ty: Math.floor(this.shopNpc.y / DISPLAY_TILE) }
+      : null
+    const candidates: { tx: number; ty: number }[] = []
+    for (let ty = 2; ty < this.mapRows - 2; ty++) {
+      for (let tx = 2; tx < this.mapCols - 2; tx++) {
+        if (!this.isRoadTile(tx, ty)) continue
+        if (shopTile && Math.abs(tx - shopTile.tx) + Math.abs(ty - shopTile.ty) < 3) continue
+        const dS = Math.abs(tx - spawnTx) + Math.abs(ty - spawnTy)
+        const dE = Math.abs(tx - exitTx) + Math.abs(ty - exitTy)
+        if (dS >= 3 && dS <= 10 && dE > 8) candidates.push({ tx, ty })
+      }
+    }
+    if (candidates.length === 0) return
+    const c = candidates[Math.floor(Math.random() * candidates.length)]
+    const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
+    const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
+    const npc = this.physics.add.sprite(x, y, 'npc_dodo')
+    npc.setScale(DISPLAY_TILE / 24)
+    npc.setDepth(9)
+    npc.setImmovable(true)
+    npc.setCollideWorldBounds(true)
+    ;(npc.body as Phaser.Physics.Arcade.Body).setSize(26, 26)
+    npc.setVelocity(0, 0)
+    npc.setData('isNpc', true)
+    this.tweens.add({
+      targets: npc,
+      scale: (DISPLAY_TILE / 24) * 1.03,
+      duration: 600,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    })
+    // Label GANTI JOB
+    this.add
+      .text(x, y - DISPLAY_TILE, '🔄 JOB', {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${this.fs(0.034, 0.017)}px`,
+        color: '#2ecc71',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(60)
+    this.dodoNpc = npc
   }
 
   // Buka panel shop (DOM overlay)
@@ -871,6 +1130,127 @@ export class GameScene extends Phaser.Scene {
     if (panel) panel.remove()
   }
 
+  // Panel ganti job — Mang DODO: pilih Fighter/Assassin/Archer
+  private openJobPanel() {
+    if (document.getElementById('job-panel')) return
+    const panel = document.createElement('div')
+    panel.id = 'job-panel'
+    panel.style.cssText = `
+      position: fixed; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.7);
+    `
+    const render = () => {
+      const job = getJob(this.jobId)
+      const rows = JOBS.map(
+        (j) => `
+        <div class="shop-row" data-job="${j.id}" style="${j.id === job.id ? 'border:2px solid #2ecc71;' : ''}">
+          <span class="shop-emoji">${j.id === 'fighter' ? '👊' : j.id === 'assassin' ? '🗡️' : '🏹'}</span>
+          <span class="shop-info"><b>${j.name}</b><br/><small>${j.desc}</small></span>
+          <span class="shop-price">${j.id === job.id ? '✔ AKTIF' : 'PILIH'}</span>
+        </div>`
+      ).join('')
+      panel.innerHTML = `
+        <div id="shop-box">
+          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">🔄 Mang DODO</h2>
+          <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Ganti job — stat bonus beda tiap job</div>
+          ${rows}
+          <button id="shop-close">TUTUP</button>
+        </div>
+      `
+      panel.querySelectorAll('.shop-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          const id = row.getAttribute('data-job')!
+          if (id === this.jobId) return
+          this.jobId = id
+          this.applyStatsToHeroes()
+          this.persistSave()
+          render()
+        })
+      })
+      panel.querySelector('#shop-close')!.addEventListener('click', () => panel.remove())
+    }
+    render()
+    document.body.appendChild(panel)
+  }
+
+  // Panel alokasi stat point — STR/AGI/LUCK/VIT, tiap alokasi langsung apply ke hero
+  private openStats() {
+    if (document.getElementById('stats-panel')) return
+    const panel = document.createElement('div')
+    panel.id = 'stats-panel'
+    panel.style.cssText = `
+      position: fixed; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.7);
+    `
+    const render = () => {
+      const job = getJob(this.jobId)
+      const s = this.stats
+      const rows = [
+        { k: 'str', name: '💪 STR', val: job.baseStr + s.str, desc: 'Damage +1 per poin' },
+        { k: 'agi', name: '⚡ AGI', val: job.baseAgi + s.agi, desc: 'Speed + attack speed' },
+        { k: 'luck', name: '🍀 LUCK', val: job.baseLuck + s.luck, desc: 'Crit chance + gold' },
+        { k: 'vit', name: '🛡️ VIT', val: job.baseVit + s.vit, desc: 'Max HP +2 per poin' },
+      ]
+        .map(
+          (r) => `
+        <div class="stat-row">
+          <span class="stat-name">${r.name}</span>
+          <span class="stat-val">${r.val} <small style="color:#9a9ab0">(${r.desc})</small></span>
+          <button class="stat-plus" data-stat="${r.k}" ${this.statPoints <= 0 ? 'disabled style="opacity:0.4"' : ''}>+</button>
+        </div>`
+        )
+        .join('')
+      panel.innerHTML = `
+        <div id="stats-box">
+          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">📊 Stat ${job.name}</h2>
+          <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Level ${this.level} • Poin tersisa: <b style="color:#2ecc71">${this.statPoints}</b></div>
+          ${rows}
+          <button id="stats-close">TUTUP</button>
+        </div>
+      `
+      panel.querySelectorAll('.stat-plus').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.getAttribute('data-stat') as keyof typeof this.stats
+          if (this.statPoints <= 0) return
+          this.statPoints--
+          this.stats[k]++
+          this.applyStatsToHeroes()
+          this.persistSave()
+          render()
+        })
+      })
+      panel.querySelector('#stats-close')!.addEventListener('click', () => {
+        panel.remove()
+      })
+    }
+    render()
+    document.body.appendChild(panel)
+  }
+
+  // Apply stat baru ke semua hero — recalc damage/hp/speed/crit
+  private applyStatsToHeroes() {
+    const job = getJob(this.jobId)
+    const s = this.stats
+    const levelBonus = statBonus(this.level)
+    this.heroes.forEach((h) => {
+      const heroDef = HEROES.find((hd) => hd.id === h.heroId) ?? HEROES[0]
+      const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
+      h.maxHp = maxHp
+      h.hp = Math.min(h.hp, maxHp)
+      h.damage = heroDef.damage + job.baseStr + s.str + levelBonus.damage
+      h.setData('moveSpeed', heroDef.speed + job.baseAgi * 3 + s.agi * 2)
+      h.setData('attackCd', Math.max(250, 700 - (job.baseAgi + s.agi) * 25))
+      h.setData('critChance', Math.min(50, 5 + (job.baseLuck + s.luck) * 2))
+      h.setData('luckGold', job.baseLuck + s.luck)
+      h.setData('attackType', job.attackType)
+      h.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
+      h.setData('attackDamage', h.damage)
+    })
+    this.updateHpUI()
+  }
+
   // Apply hasil beli ke state + hero
   private applyBuy(item: (typeof SHOP_ITEMS)[number], save: SaveData) {
     this.gold = save.gold ?? this.gold
@@ -909,10 +1289,10 @@ export class GameScene extends Phaser.Scene {
     this.updateHudHp()
   }
 
-  // Build save dari state sekarang
-  private buildSave(): SaveData {
+  // Build save dari state sekarang — chapter optional override
+  private buildSave(chapterOverride?: number): SaveData {
     return {
-      chapter: this.chapter,
+      chapter: chapterOverride ?? this.chapter,
       weaponId: this.weaponKey,
       hp: this.player.hp,
       unlockedHeroes: HEROES.filter((h) => h.unlockedChapter <= this.chapter).map((h) => h.id),
@@ -922,6 +1302,12 @@ export class GameScene extends Phaser.Scene {
       armorId: this.armorId,
       cosmeticId: this.cosmeticId,
       ownedCosmetics: this.ownedCosmetics,
+      mode: this.mode,
+      floor: this.floor,
+      jobId: this.jobId,
+      statPoints: this.statPoints,
+      stats: this.stats,
+      adventureHero: this.adventureHero,
     }
   }
 
@@ -934,7 +1320,10 @@ export class GameScene extends Phaser.Scene {
     this.xp += amount
     const newLevel = levelFromXp(this.xp)
     if (newLevel > this.level) {
+      const levelsGained = newLevel - this.level
       this.level = newLevel
+      // +2 stat point per level buat alokasi manual (STR/AGI/LUCK/VIT)
+      this.statPoints += levelsGained * 2
       // Level up: restore penuh + stat naik
       const bonus = statBonus(newLevel)
       this.heroes.forEach((h) => {
@@ -968,7 +1357,30 @@ export class GameScene extends Phaser.Scene {
         })
       }
       this.sound.play('levelup')
+      this.persistSave()
     }
+  }
+
+  // Teks melayang — buat loot/xp feedback singkat
+  private showFloatingText(x: number, y: number, text: string, color: string) {
+    const t = this.add
+      .text(x, y, text, {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${Math.max(12, this.fs(0.035, 0.018))}px`,
+        color,
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(70)
+    this.tweens.add({
+      targets: t,
+      y: t.y - 34,
+      alpha: 0,
+      duration: 900,
+      ease: 'Quad.easeOut',
+      onComplete: () => t.destroy(),
+    })
   }
 
   // Lighting ala Pocket Rogues: vignette gelap pinggir layar, terang di player (radial gradient)
@@ -1059,7 +1471,7 @@ export class GameScene extends Phaser.Scene {
     panel.fillStyle(0x000000, 0.65)
     panel.fillRoundedRect(iconX, xpY, panelW - 24 * s, 7 * s, 4)
     this.hudXpBar = this.add.graphics().setScrollFactor(0).setDepth(96)
-    this.add
+    this.hudGoldText = this.add
       .text(iconX + panelW - 24 * s, xpY - 2 * s, `Lv.${this.level}  💰${this.gold}`, {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${11 * s}px`,
@@ -1069,6 +1481,9 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(96)
+      .setInteractive({ useHandCursor: true })
+    // Tap level → buka panel alokasi stat (mobile friendly)
+    this.hudGoldText.on('pointerdown', () => this.openStats())
 
     this.updateHudHp()
   }
@@ -1093,6 +1508,11 @@ export class GameScene extends Phaser.Scene {
     const xpY = y + h + 42 * this.uiScale
     this.hudXpBar.fillStyle(0x9b59b6, 1)
     this.hudXpBar.fillRoundedRect(x, xpY, w * xpPct, 7 * this.uiScale, 4)
+    // Gold + level text — refresh tiap update
+    if (this.hudGoldText) {
+      const pts = this.statPoints > 0 ? `  ⭐${this.statPoints}` : ''
+      this.hudGoldText.setText(`Lv.${this.level}${pts}  💰${this.gold}`)
+    }
   }
 
   private createJoystick() {
@@ -1129,6 +1549,8 @@ export class GameScene extends Phaser.Scene {
       this.joystickKnob.setPosition(this.joystickBase.x + nx, this.joystickBase.y + ny)
       this.moveVec.x = nx / max
       this.moveVec.y = ny / max
+      this.targetMoveVec.x = this.moveVec.x
+      this.targetMoveVec.y = this.moveVec.y
     })
 
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
@@ -1137,6 +1559,8 @@ export class GameScene extends Phaser.Scene {
       this.joystickPointerId = null
       this.moveVec.x = 0
       this.moveVec.y = 0
+      this.targetMoveVec.x = 0
+      this.targetMoveVec.y = 0
       // Reset ke home (kiri-bawah), redup lagi
       this.joystickBase.setPosition(homeX, homeY).setAlpha(0.5)
       this.joystickKnob.setPosition(homeX, homeY).setAlpha(0.5)
@@ -1146,9 +1570,10 @@ export class GameScene extends Phaser.Scene {
   private setupAttackButton() {
     const btn = document.getElementById('attack-btn')
     if (!btn) return
+    // Attack uda otomatis — tombol ini buka panel alokasi stat (mobile friendly)
     const onDown = () => {
       btn.classList.add('pressed')
-      this.attack()
+      this.openStats()
     }
     const onUp = () => btn.classList.remove('pressed')
     this.onAttackBtnDown = onDown
@@ -1158,11 +1583,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnZombies(chapter: number) {
-    const count = 4 + chapter * 2 // bab 0: 4, bab 7: 18
+    // Adventure mode: difficulty scaling per floor — makin dalam makin susah.
+    // floor 1 ≈ bab 8, tiap floor naik ~1 bab.
+    const effChapter = this.mode === 'adventure' ? Math.min(10, 7 + this.floor) : chapter
+    const count = this.mode === 'adventure' ? Math.min(30, 8 + this.floor * 2) : 4 + chapter * 2
     const bossAt = 7
+    const adventureBoss = this.mode === 'adventure' && this.floor > 0 && this.floor % ADVENTURE_BOSS_EVERY === 0
 
     // Filter jenis yang uda kebuka di bab ini
-    const available = ZOMBIE_TYPES.filter((t) => chapter >= t.minChapter)
+    const available = ZOMBIE_TYPES.filter((t) => effChapter >= t.minChapter)
     const totalW = available.reduce((sum, t) => sum + t.weight, 0)
 
     const spawnOne = (): ZombieObj => {
@@ -1171,8 +1600,8 @@ export class GameScene extends Phaser.Scene {
       let ty = 0
       let tries = 0
       do {
-        tx = Phaser.Math.Between(1, MAP_COLS - 2)
-        ty = Phaser.Math.Between(1, MAP_ROWS - 2)
+        tx = Phaser.Math.Between(1, this.mapCols - 2)
+        ty = Phaser.Math.Between(1, this.mapRows - 2)
         tries++
       } while (!this.isRoadTile(tx, ty) && tries < 50)
       const x = tx * DISPLAY_TILE + DISPLAY_TILE / 2
@@ -1196,16 +1625,42 @@ export class GameScene extends Phaser.Scene {
       // Body kecil → zombie ga ngeblok koridor, player bisa lewat
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(type.bodySize, type.bodySize)
       // HP naik per bab — ga sekali pukul mati
-      const hpBonus = type.key === 'zombie_brute' ? chapter : Math.floor(chapter / 2)
+      const hpBonus = type.key === 'zombie_brute' ? effChapter : Math.floor(effChapter / 2)
       z.hp = type.hp + hpBonus
       z.maxHp = z.hp
       z.speed = Phaser.Math.Between(type.speed[0], type.speed[1])
       z.damage = type.damage
       z.xp = type.xp
       z.gold = Phaser.Math.Between(type.gold[0], type.gold[1])
+      // Adventure: floor naikin stat semua musuh — HP +10%/floor, speed +4%, damage +1 tiap 3 floor
+      if (this.mode === 'adventure' && this.floor > 1) {
+        const scale = 1 + (this.floor - 1) * 0.1
+        z.hp = Math.round(z.hp * scale)
+        z.maxHp = z.hp
+        z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
+        z.damage += Math.floor((this.floor - 1) / 3)
+        z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
+        z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
+      }
       z.setDepth(5)
       z.setTint(type.color)
+      z.setAlpha(type.alpha ?? 1)
+      z.setData('barW', type.barW)
       z.setFrame(Math.floor(Math.random() * 4)) // variasi walk pose
+
+      // Name label di atas kepala
+      const nameText = this.add
+        .text(x, y - DISPLAY_TILE - 14, type.name, {
+          fontFamily: '"Pixelify Sans", sans-serif',
+          fontSize: '11px',
+          color: '#ffd93d',
+          stroke: '#000000',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(56)
+        .setAlpha(type.alpha ?? 1)
+      z.setData('zName', nameText)
 
       // HP bar darah di atas kepala — kecil, warna sesuai sisa HP
       const bar = this.add.graphics().setDepth(55)
@@ -1218,21 +1673,36 @@ export class GameScene extends Phaser.Scene {
       this.zombies.push(spawnOne())
     }
 
-    if (chapter === bossAt) {
+    if (chapter === bossAt || adventureBoss) {
       const z = this.physics.add.sprite(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, 'zombie_boss') as ZombieObj
       z.setScale(DISPLAY_TILE / 24)
       z.setData('baseScale', DISPLAY_TILE / 24)
       z.setCollideWorldBounds(true)
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(56, 56)
-      z.hp = 15
-      z.maxHp = 15
-      z.xp = 80
-      z.gold = 20
+      // Adventure boss: HP naik drastis per floor — floor 5: 30, floor 10: 60...
+      const bossHp = this.mode === 'adventure' ? 15 + this.floor * 5 : 15
+      z.hp = bossHp
+      z.maxHp = bossHp
+      z.xp = this.mode === 'adventure' ? 80 + this.floor * 20 : 80
+      z.gold = this.mode === 'adventure' ? 20 + this.floor * 5 : 20
       z.speed = 60
-      z.damage = 2
+      z.damage = this.mode === 'adventure' ? 2 + Math.floor(this.floor / 3) : 2
       z.isBoss = true
       z.setDepth(6)
       this.zombies.push(z)
+
+      // Nama boss
+      const bossName = this.add
+        .text(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE - 20, '👑 RAJA ZOMBIE 👑', {
+          fontFamily: '"Pixelify Sans", sans-serif',
+          fontSize: '14px',
+          color: '#ff6b6b',
+          stroke: '#000000',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+        .setDepth(56)
+      z.setData('zName', bossName)
 
       // Boss HP bar
       const bar = this.add.graphics().setScrollFactor(0).setDepth(99)
@@ -1254,34 +1724,74 @@ export class GameScene extends Phaser.Scene {
     })
   }
 
-  private attack() {
-    // Cooldown 250ms — anti spam (tombol di-hold ga nge-stack slash)
+  // Auto-attack: cari musuh terdekat dalam range tiap hero, serang sesuai cooldown.
+  // Melee → slash di posisi musuh; Ranged (archer) → tembak panah.
+  private autoAttack() {
     const now = this.time.now
-    if (now - this.lastAttackTime < 250) return
-    this.lastAttackTime = now
+    for (const h of this.heroes) {
+      const atkCd = (h.getData('attackCd') as number) ?? 700
+      const atkTimer = (h.getData('attackTimer') as number) ?? 0
+      if (now < atkTimer) continue
 
-    const weapon = WEAPONS[this.weaponKey]
-    // Arah serangan: lastDir
-    const dirVec = { x: 0, y: 0 }
-    switch (this.player.lastDir) {
-      case 'up': dirVec.y = -1; break
-      case 'down': dirVec.y = 1; break
-      case 'left': dirVec.x = -1; break
-      case 'right': dirVec.x = 1; break
+      // Musuh terdekat
+      let nearest: ZombieObj | null = null
+      let bestD = Infinity
+      const range = (h.getData('attackRange') as number) ?? 48
+      for (const z of this.zombies) {
+        const d = Phaser.Math.Distance.Between(h.x, h.y, z.x, z.y)
+        if (d < bestD) {
+          bestD = d
+          nearest = z
+        }
+      }
+      if (!nearest || bestD > range + DISPLAY_TILE * 0.6) continue
+
+      h.setData('attackTimer', now + atkCd)
+      const atkType = h.getData('attackType') as string
+      const dmg = (h.getData('attackDamage') as number) ?? h.damage
+      const crit = Math.random() * 100 < ((h.getData('critChance') as number) ?? 5)
+      const finalDmg = crit ? dmg * 2 : dmg
+
+      if (atkType === 'ranged') {
+        this.fireArrow(h, nearest, finalDmg)
+      } else {
+        this.meleeStrike(h, nearest, finalDmg, crit)
+      }
     }
+  }
 
-    const attackX = this.player.x + dirVec.x * weapon.range * 0.6
-    const attackY = this.player.y + dirVec.y * weapon.range * 0.6
+  // Panah — projectile lurus ke target, damage pas kena
+  private fireArrow(h: HeroObj, target: ZombieObj, dmg: number) {
+    const arrow = this.add.circle(h.x, h.y, 3, 0xffe66d, 1).setDepth(7)
+    arrow.setStrokeStyle(1, 0x8b5a2b, 1)
+    this.tweens.add({
+      targets: arrow,
+      x: target.x,
+      y: target.y,
+      duration: 160,
+      ease: 'Linear',
+      onComplete: () => {
+        arrow.destroy()
+        if (!target.active) return
+        this.applyDamage(target, dmg)
+        // Crit warna beda
+        if (dmg > (h.getData('attackDamage') as number)) {
+          this.showFloatingText(target.x, target.y - 20, 'CRIT!', '#ff6b6b')
+        }
+      },
+    })
+  }
 
-    // Efek serangan — wedge menyapu (sweep) ala ARPG: sudut tween dari -0.9 ke +0.9
-    // relatif arah, radius punch 0.5x → 0.85x biar kerasa ayunan beneran
-    const baseAngle: Record<string, number> = { right: 0, left: Math.PI, down: Math.PI / 2, up: -Math.PI / 2 }
-    const ang = baseAngle[this.player.lastDir] ?? 0
-    const sweep = { a0: ang - 0.9, a1: ang + 0.9, rad: weapon.range * 0.5 }
+  // Slash melee — wedge sweep di arah target
+  private meleeStrike(h: HeroObj, target: ZombieObj, dmg: number, crit: boolean) {
+    const ang = Phaser.Math.Angle.Between(h.x, h.y, target.x, target.y)
+    const attackX = h.x + Math.cos(ang) * 20
+    const attackY = h.y + Math.sin(ang) * 20
     const slash = this.add.graphics().setDepth(8)
+    const sweep = { a0: ang - 0.8, a1: ang + 0.8, rad: 26 }
     const draw = () => {
       slash.clear()
-      slash.fillStyle(weapon.color, 0.65)
+      slash.fillStyle(0xffe66d, 0.55)
       slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.fillPath()
       slash.lineStyle(2, 0xffffff, 0.5)
@@ -1291,115 +1801,131 @@ export class GameScene extends Phaser.Scene {
     draw()
     this.tweens.add({
       targets: sweep,
-      a0: ang + 0.9,
-      a1: ang + 2.7,
-      rad: weapon.range * 0.85,
-      duration: 150,
+      a0: ang + 0.8,
+      a1: ang + 2.4,
+      rad: 34,
+      duration: 120,
       ease: 'Quad.easeOut',
       onUpdate: draw,
       onComplete: () => slash.destroy(),
     })
-
-    // Player lunge — dorong 10px ke arah serangan (60ms, balik sendiri)
-    this.tweens.add({
-      targets: this.player,
-      x: this.player.x + dirVec.x * 10,
-      y: this.player.y + dirVec.y * 10,
-      duration: 60,
-      yoyo: true,
-    })
-
-    // Damage di tengah swing (80ms) — sekali doang, sinkron sama visual sweep
-    this.time.delayedCall(80, () => {
-      this.zombies.forEach((z) => {
-        const d = Phaser.Math.Distance.Between(attackX, attackY, z.x, z.y)
-        if (d >= weapon.range) return
-        z.hp -= weapon.damage
-        // Hit flash putih
-        z.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL)
-        this.time.delayedCall(80, () => z.clearTint())
-        // Knockback — dorong zombie menjauh dari player (120ms, AI pause)
-        const kbAngle = Phaser.Math.Angle.Between(this.player.x, this.player.y, z.x, z.y)
-        z.setVelocity(Math.cos(kbAngle) * 150, Math.sin(kbAngle) * 150)
-        z.setData('kbUntil', this.time.now + 120)
-        // Scale punch 1 → 1.12 → 1 (80ms)
-        const baseScale = (z.getData('baseScale') as number) ?? z.scale
-        this.tweens.add({
-          targets: z,
-          scale: baseScale * 1.12,
-          duration: 40,
-          yoyo: true,
-          onComplete: () => z.setScale(baseScale),
-        })
-        // Spark impact — 4 partikel kecil kuning di titik kena
-        for (let i = 0; i < 4; i++) {
-          const spark = this.add.circle(z.x, z.y, 3, 0xffe66d, 0.9).setDepth(7)
-          this.tweens.add({
-            targets: spark,
-            x: z.x + Phaser.Math.Between(-18, 18),
-            y: z.y + Phaser.Math.Between(-18, 18),
-            alpha: 0,
-            scale: 0.4,
-            duration: 220,
-            onComplete: () => spark.destroy(),
-          })
-        }
-        this.cameras.main.shake(50, 0.003)
-        if (z.hp <= 0) {
-          // Hapus HP bar zombie
-          const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
-          if (zbar) {
-            zbar.destroy()
-            this.zombieBars = this.zombieBars.filter((b) => b !== zbar)
-          }
-          // Death puff — lingkaran kecil pecah
-          const px = z.x
-          const py = z.y
-          for (let i = 0; i < 6; i++) {
-            const puff = this.add.circle(px, py, 4, 0x9ad0a5, 0.8).setDepth(6)
-            this.tweens.add({
-              targets: puff,
-              x: px + Phaser.Math.Between(-22, 22),
-              y: py + Phaser.Math.Between(-22, 22),
-              alpha: 0,
-              scale: 2.2,
-              duration: 350,
-              onComplete: () => puff.destroy(),
-            })
-          }
-          z.destroy()
-          this.zombies = this.zombies.filter((zz) => zz !== z)
-          // XP + gold drop
-          if (z.xp) this.addXp(z.xp)
-          const g = z.gold ?? 0
-          if (g > 0) {
-            this.coins.push(...dropCoins(this, px, py, g))
-            this.sound.play('coin')
-          }
-          this.sound.play('hit', { volume: 0.5 })
-          this.persistSave()
-        }
-      })
-      this.sound.play('hit', { volume: 0.4 })
+    this.time.delayedCall(60, () => {
+      if (!target.active) return
+      const d = Phaser.Math.Distance.Between(attackX, attackY, target.x, target.y)
+      if (d > 64) return
+      this.applyDamage(target, dmg)
+      if (crit) this.showFloatingText(target.x, target.y - 20, 'CRIT!', '#ff6b6b')
     })
   }
 
-  private updateHeroes() {
-    const speed = 170
-    const dx = this.moveVec.x * speed
-    const dy = this.moveVec.y * speed
+  // Damage ke zombie + semua efek (flash, knockback, death, loot)
+  private applyDamage(z: ZombieObj, dmg: number) {
+    z.hp -= dmg
+    z.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL)
+    this.time.delayedCall(80, () => z.clearTint())
+    const kbAngle = Phaser.Math.Angle.Between(this.player.x, this.player.y, z.x, z.y)
+    z.setVelocity(Math.cos(kbAngle) * 150, Math.sin(kbAngle) * 150)
+    z.setData('kbUntil', this.time.now + 120)
+    const baseScale = (z.getData('baseScale') as number) ?? z.scale
+    this.tweens.add({
+      targets: z,
+      scale: baseScale * 1.12,
+      duration: 40,
+      yoyo: true,
+      onComplete: () => z.setScale(baseScale),
+    })
+    for (let i = 0; i < 3; i++) {
+      const spark = this.add.circle(z.x, z.y, 3, 0xffe66d, 0.9).setDepth(7)
+      this.tweens.add({
+        targets: spark,
+        x: z.x + Phaser.Math.Between(-16, 16),
+        y: z.y + Phaser.Math.Between(-16, 16),
+        alpha: 0,
+        scale: 0.4,
+        duration: 200,
+        onComplete: () => spark.destroy(),
+      })
+    }
+    if (z.hp <= 0) {
+      const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
+      if (zbar) {
+        zbar.destroy()
+        this.zombieBars = this.zombieBars.filter((b) => b !== zbar)
+      }
+      const zn = z.getData('zName') as Phaser.GameObjects.Text | undefined
+      if (zn) zn.destroy()
+      const px = z.x
+      const py = z.y
+      for (let i = 0; i < 6; i++) {
+        const puff = this.add.circle(px, py, 4, 0x9ad0a5, 0.8).setDepth(6)
+        this.tweens.add({
+          targets: puff,
+          x: px + Phaser.Math.Between(-22, 22),
+          y: py + Phaser.Math.Between(-22, 22),
+          alpha: 0,
+          scale: 2.2,
+          duration: 350,
+          onComplete: () => puff.destroy(),
+        })
+      }
+      z.destroy()
+      this.zombies = this.zombies.filter((zz) => zz !== z)
+      if (z.xp) this.addXp(z.xp)
+      const g = z.gold ?? 0
+      if (g > 0) {
+        this.coins.push(...dropCoins(this, px, py, g))
+        this.sound.play('coin')
+      }
+      this.sound.play('hit', { volume: 0.5 })
+      this.persistSave()
+    }
+  }
 
-    // Keyboard override
+  private updateHeroes() {
+    // Smooth: lerp moveVec → targetMoveVec (akselerasi natural, anti jitter)
+    // Kalau target 0 (joystick dilepas) → stop instan, jangan meluncur
+    if (this.targetMoveVec.x === 0 && this.targetMoveVec.y === 0) {
+      this.moveVec.x = 0
+      this.moveVec.y = 0
+    } else {
+      this.moveVec.x += (this.targetMoveVec.x - this.moveVec.x) * 0.16
+      this.moveVec.y += (this.targetMoveVec.y - this.moveVec.y) * 0.16
+    }
+    const speed = (this.player.getData('moveSpeed') as number) ?? 170
+
+    // Keyboard input
     let kx = 0
     let ky = 0
     if (this.cursors.left.isDown) kx = -1
     if (this.cursors.right.isDown) kx = 1
     if (this.cursors.up.isDown) ky = -1
     if (this.cursors.down.isDown) ky = 1
-    if (kx !== 0 || ky !== 0) {
-      this.player.setVelocity(kx * speed, ky * speed)
+
+    // Popup kebuka (shop/job) → hero berhenti total, input ga ngaruh
+    const uiOpen = this.shopOpen || document.getElementById('job-panel') !== null
+    if (uiOpen) {
+      this.targetMoveVec.x = 0
+      this.targetMoveVec.y = 0
+      this.moveVec.x = 0
+      this.moveVec.y = 0
+      this.player.setVelocity(0, 0)
+    } else if (kx !== 0 || ky !== 0) {
+      // Keyboard lagi dipencet
+      this.targetMoveVec.x = kx
+      this.targetMoveVec.y = ky
+      this.moveVec.x += (kx - this.moveVec.x) * 0.16
+      this.moveVec.y += (ky - this.moveVec.y) * 0.16
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
+    } else if (this.joystickActive) {
+      // Joystick lagi dipencet — moveVec uda di-set handler
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
     } else {
-      this.player.setVelocity(dx, dy)
+      // Ga ada input → stop instan (fix: jalan terus sampe mentok)
+      this.targetMoveVec.x = 0
+      this.targetMoveVec.y = 0
+      this.moveVec.x = 0
+      this.moveVec.y = 0
+      this.player.setVelocity(0, 0)
     }
 
     // Arah sprite + walk cycle (2 frame per arah)
@@ -1491,6 +2017,9 @@ export class GameScene extends Phaser.Scene {
         zbar.lineStyle(1, 0xffffff, 0.4)
         zbar.strokeRect(bx, by, w, hgt)
       }
+      // Name label ikut zombie
+      const zn = z.getData('zName') as Phaser.GameObjects.Text | undefined
+      if (zn) zn.setPosition(z.x, z.y - DISPLAY_TILE - 22)
       // Knockback pause — pas kena pukulan, AI ga override velocity (120ms)
       const kbUntil = (z.getData('kbUntil') as number) ?? 0
       if (this.time.now < kbUntil) return
@@ -1590,7 +2119,67 @@ export class GameScene extends Phaser.Scene {
       }
       return true
     })
+    // Chest pickup — deket player → buka → loot random (gold/xp/armor/senjata)
+    this.chests = this.chests.filter((c) => {
+      if (!c.active) return false
+      if (c.getData('opened')) return false
+      if (Phaser.Math.Distance.Between(c.x, c.y, this.player.x, this.player.y) < DISPLAY_TILE * 0.9) {
+        c.setData('opened', true)
+        this.sound.play('pickup')
+        // Loot — LUCK nambah peluang loot bagus
+        const luckBonus = this.stats.luck * 0.02
+        const roll = Math.random() + luckBonus
+        const floorScale = this.mode === 'adventure' ? 1 + this.floor * 0.15 : 1
+        const goldAmt = Math.round(Phaser.Math.Between(5, 12) * floorScale)
+        if (roll < 0.35) {
+          // Gold
+          this.gold += goldAmt
+          this.showFloatingText(c.x, c.y - 20, `+${goldAmt} 💰`, '#ffd93d')
+        } else if (roll < 0.6) {
+          // XP
+          const xpAmt = Math.round(Phaser.Math.Between(10, 25) * floorScale)
+          this.addXp(xpAmt)
+          this.showFloatingText(c.x, c.y - 20, `+${xpAmt} XP`, '#74c69d')
+        } else if (roll < 0.8) {
+          // Armor (kalo uda punya semua → gold)
+          const owned = ARMORS.filter((a) => a.id !== 'none')
+          const unowned = owned.filter((a) => a.id !== this.armorId)
+          if (unowned.length > 0) {
+            const a = unowned[Math.floor(Math.random() * unowned.length)]
+            this.armorId = a.id
+            this.showFloatingText(c.x, c.y - 20, `${a.name}! 🛡️`, '#74a9ff')
+          } else {
+            this.gold += goldAmt
+            this.showFloatingText(c.x, c.y - 20, `+${goldAmt} 💰`, '#ffd93d')
+          }
+        } else {
+          // Senjata (kalo uda punya semua → gold)
+          const owned = Object.keys(WEAPONS).filter((w) => w !== 'stick')
+          const unowned = owned.filter((w) => w !== this.weaponKey)
+          if (unowned.length > 0) {
+            const w = unowned[Math.floor(Math.random() * unowned.length)]
+            this.weaponKey = w
+            this.showFloatingText(c.x, c.y - 20, `${WEAPONS[w].name}! ⚔️`, '#ff6b6b')
+          } else {
+            this.gold += goldAmt
+            this.showFloatingText(c.x, c.y - 20, `+${goldAmt} 💰`, '#ffd93d')
+          }
+        }
+        this.updateHudHp()
+        // Animasi buka — scale bounce + fade
+        this.tweens.add({
+          targets: c,
+          scale: c.scale * 0.1,
+          alpha: 0,
+          duration: 350,
+          onComplete: () => c.destroy(),
+        })
+        return false
+      }
+      return true
+    })
 
+    // Koin pickup — overlap player → +gold
     // Koin pickup — overlap player → +gold
     this.coins = this.coins.filter((c) => {
       if (!c.active) return false
@@ -1625,6 +2214,15 @@ export class GameScene extends Phaser.Scene {
         this.openShop()
       }
       this.shopNear = near
+    }
+
+    // Mang DODO — deket → buka panel ganti job
+    if (this.dodoNpc && this.dodoNpc.active && !this.shopOpen) {
+      const d = Phaser.Math.Distance.Between(this.dodoNpc.x, this.dodoNpc.y, this.player.x, this.player.y)
+      if (d < DISPLAY_TILE * 1.6 && !this.dodoNear) {
+        this.openJobPanel()
+      }
+      this.dodoNear = d < DISPLAY_TILE * 1.6
     }
 
     // Overlap: zombie hit hero
@@ -1668,24 +2266,33 @@ export class GameScene extends Phaser.Scene {
       if (!this.gameWon) {
         this.gameWon = true
         this.sound.play('door', { volume: 0.6 })
-        const nextChapter = this.chapter + 1
-        if (nextChapter >= LOCATIONS.length) {
-          // Semua bab selesai!
-          saveGame({ chapter: 0, weaponId: this.weaponKey, hp: this.player.hp, unlockedHeroes: ['haqi', 'nafis', 'shaka'] })
-          this.scene.start('Win')
+        if (this.mode === 'adventure') {
+          // Adventure endless — floor berikutnya, map baru procedural
+          this.floor += 1
+          saveGame(this.buildSave(this.chapter))
+          this.registry.set('mode', 'adventure')
+          this.registry.set('floor', this.floor)
+          this.scene.restart()
         } else {
-          // Upgrade senjata permanen di bab 5 (kantor polisi)
-          let newWeapon = this.weaponKey
-          if (nextChapter === 5) newWeapon = 'police'
-          if (nextChapter === 7) newWeapon = 'bat'
-          saveGame({
-            chapter: nextChapter,
-            weaponId: newWeapon,
-            hp: this.player.hp,
-            unlockedHeroes: HEROES.filter((h) => h.unlockedChapter <= nextChapter).map((h) => h.id),
-          })
-          this.registry.set('chapter', nextChapter)
-          this.scene.start('Story')
+          const nextChapter = this.chapter + 1
+          if (nextChapter >= LOCATIONS.length) {
+            // Tutorial selesai → masuk mode adventure floor 1
+            this.mode = 'adventure'
+            this.floor = 1
+            saveGame(this.buildSave(0))
+            this.registry.set('mode', 'adventure')
+            this.registry.set('floor', 1)
+            this.scene.start('Menu')
+          } else {
+            // Upgrade senjata permanen di bab 5 (kantor polisi)
+            let newWeapon = this.weaponKey
+            if (nextChapter === 5) newWeapon = 'police'
+            if (nextChapter === 7) newWeapon = 'bat'
+            this.weaponKey = newWeapon
+            saveGame(this.buildSave(nextChapter))
+            this.registry.set('chapter', nextChapter)
+            this.scene.start('Story')
+          }
         }
       }
     }
@@ -1698,8 +2305,8 @@ export class GameScene extends Phaser.Scene {
     this.zombieDots.forEach((d) => d.destroy())
     this.zombieDots = []
     const pxPerTile = 2.1 // 1 tile map = 2.1px minimap
-    this.minimapW = MAP_COLS * pxPerTile
-    this.minimapH = MAP_ROWS * pxPerTile
+    this.minimapW = this.mapCols * pxPerTile
+    this.minimapH = this.mapRows * pxPerTile
     this.minimapX = width - this.minimapW - 10
     this.minimapY = 10
 
@@ -1724,16 +2331,16 @@ export class GameScene extends Phaser.Scene {
     mm.fillStyle(0x1a1a2e, 0.85)
     mm.fillRect(this.minimapX, this.minimapY, this.minimapW, this.minimapH)
     mm.fillStyle(0x3a3d45, 1)
-    for (let ty = 0; ty < MAP_ROWS; ty++) {
-      for (let tx = 0; tx < MAP_COLS; tx++) {
-        if (ROAD_MASK[ty * MAP_COLS + tx] === '1') {
+    for (let ty = 0; ty < this.mapRows; ty++) {
+      for (let tx = 0; tx < this.mapCols; tx++) {
+        if (this.roadMask[ty * this.mapCols + tx] === '1') {
           mm.fillRect(this.minimapX + tx * pxPerTile, this.minimapY + ty * pxPerTile, pxPerTile + 0.5, pxPerTile + 0.5)
         }
       }
     }
     // Bangunan — siluet gelap
     mm.fillStyle(0x262638, 1)
-    BUILDINGS.forEach((b) => {
+    this.buildings.forEach((b) => {
       mm.fillRect(this.minimapX + b.x * pxPerTile, this.minimapY + b.y * pxPerTile, b.w * pxPerTile, b.h * pxPerTile)
     })
 
@@ -1749,7 +2356,7 @@ export class GameScene extends Phaser.Scene {
 
   private updateMinimap() {
     if (!this.playerDot) return
-    const pxPerTile = this.minimapW / MAP_COLS
+    const pxPerTile = this.minimapW / this.mapCols
     // Player dot
     this.playerDot.setPosition(
       this.minimapX + (this.player.x / DISPLAY_TILE) * pxPerTile,
@@ -1776,8 +2383,13 @@ export class GameScene extends Phaser.Scene {
 
   update() {
     if (Phaser.Input.Keyboard.JustDown(this.attackKey)) {
-      this.attack()
+      this.openStats()
     }
+    if (Phaser.Input.Keyboard.JustDown(this.statsKey)) {
+      this.openStats()
+    }
+    // Auto-attack: serang musuh terdekat dalam range, timer per karakter
+    this.autoAttack()
     this.updateHeroes()
 
     // HUD HP bar sinkron tiap frame

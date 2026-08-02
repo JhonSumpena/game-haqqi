@@ -19,7 +19,7 @@ export type MusicTheme =
   | 'boss'
 
 export const MUSIC_FILES: Record<MusicTheme, { key: string; file: string; volume: number }> = {
-  lobby: { key: 'music_lobby', file: 'assets/music/lobby.ogg', volume: 0.4 },
+  lobby: { key: 'music_lobby', file: 'assets/music/lobby_mystery.mp3', volume: 0.5 },
   gang: { key: 'music_gang', file: 'assets/music/gang.mp3', volume: 0.35 },
   taman: { key: 'music_taman', file: 'assets/music/siang.mp3', volume: 0.35 },
   rumah: { key: 'music_rumah', file: 'assets/music/siang.mp3', volume: 0.35 },
