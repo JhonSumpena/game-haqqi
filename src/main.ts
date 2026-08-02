@@ -10,8 +10,8 @@ import { WinScene } from './scenes/WinScene'
 import { unlockAudio } from './audio'
 
 // Resolution adaptif per device: rasio internal = rasio layar → NO letterbox.
-// Baseline: HP landscape 390px tinggi → internal 270px tinggi.
-// Karakter 48px internal jadi ~69px CSS di HP, konsisten di tablet & desktop.
+// MOBILE: portrait (9:16) kayak roguelike Android — HP tegak, viewport sempit & tinggi.
+// DESKTOP: landscape 16:9 normal.
 const isTouch =
   /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
   (navigator.maxTouchPoints > 0 && window.innerWidth < 1024) ||
@@ -20,9 +20,9 @@ const isTouch =
 // Hitung internal resolution dari ukuran layar aktual
 const _w = Math.max(window.innerWidth, window.innerHeight)
 const _h = Math.min(window.innerWidth, window.innerHeight)
-const _scale = _h / 390
-const VIEW_H = isTouch ? Math.min(540, Math.max(270, Math.round(270 * _scale))) : 540
-const VIEW_W = isTouch ? Math.round(VIEW_H * Math.min(2.4, Math.max(1.5, _w / _h))) : 960
+const _scale = _w / 390 // baseline: HP portrait 390px lebar
+const VIEW_H = isTouch ? Math.min(720, Math.max(480, Math.round(480 * _scale))) : 540
+const VIEW_W = isTouch ? Math.round(VIEW_H * Math.min(0.65, Math.max(0.45, _h / _w))) : 960
 
 // Konfigurasi skala: support desktop + tablet + HP
 const config: Phaser.Types.Core.GameConfig = {
@@ -62,12 +62,3 @@ document.addEventListener(
   },
   { once: true }
 )
-
-// Deteksi orientasi via JS (lebih reliable dari CSS media query di webview HP)
-document.body.classList.add('js-orientation')
-const applyOrientation = () => {
-  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth)
-}
-applyOrientation()
-window.addEventListener('resize', applyOrientation)
-window.addEventListener('orientationchange', applyOrientation)

@@ -1,30 +1,36 @@
 import Phaser from 'phaser'
 
 // Atlas karakter pixel-art custom (tanpa asset eksternal).
-// Frame 24x24, 2 frame per arah (walk cycle) + idle (pakai frame 0 tiap arah).
+// Layout: tiap arah 5 frame [idle][walk0][walk1][walk2][walk3]
+// 4 arah × 5 frame = 20 frame × 24px = 480px lebar
 // Haqi: kacamata bulat, rambut ikal, baju biru — sesuai cerita.
 export function generateCharacterAtlases(scene: Phaser.Scene) {
   // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
   if (scene.textures.exists('hero_haqi')) return
   const frameSize = 24
   const dirs = ['down', 'up', 'left', 'right'] as const
+  const FRAMES_PER_DIR = 5 // idle + 4 walk
 
-  const heroes: Record<string, { skin: string; hair: string; shirt: string; pants: string; glasses: boolean }> = {
-    haqi: { skin: '#f0c49b', hair: '#2c2c2c', shirt: '#2f6fb2', pants: '#3a3f4a', glasses: true },
-    nafis: { skin: '#e8b78a', hair: '#6b4a2b', shirt: '#2e9e5b', pants: '#3a3f4a', glasses: false },
-    shaka: { skin: '#f0c49b', hair: '#1c1c1c', shirt: '#d97a2e', pants: '#3a3f4a', glasses: false },
+  const heroes: Record<string, { skin: string; hair: string; shirt: string; pants: string; glasses: boolean; shoes: string }> = {
+    // Palette Haqi dari foto (haqi.png): rambut coklat gelap, baju navy, sepatu oranye
+    haqi: { skin: '#c08a63', hair: '#4a352e', shirt: '#0e304e', pants: '#0e2c54', glasses: true, shoes: '#ee7329' },
+    nafis: { skin: '#e8b78a', hair: '#6b4a2b', shirt: '#2e9e5b', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
+    shaka: { skin: '#f0c49b', hair: '#1c1c1c', shirt: '#d97a2e', pants: '#3a3f4a', glasses: false, shoes: '#3a3f4a' },
   }
 
   for (const [key, c] of Object.entries(heroes)) {
-    const canvas = scene.textures.createCanvas(`hero_${key}`, frameSize * 8, frameSize)
+    const canvas = scene.textures.createCanvas(`hero_${key}`, frameSize * dirs.length * FRAMES_PER_DIR, frameSize)
     if (!canvas) continue
     const ctx = canvas.getContext()
     ctx.imageSmoothingEnabled = false
 
     dirs.forEach((dir, di) => {
-      for (let f = 0; f < 2; f++) {
-        const x = (di * 2 + f) * frameSize
-        drawHero(ctx, x, c, dir, f === 1)
+      const base = di * FRAMES_PER_DIR
+      // Idle (frame 0) — pose berdiri
+      drawHero(ctx, base * frameSize, c, dir, -1)
+      // Walk cycle 4 frame — kaki bergantian smooth
+      for (let f = 0; f < 4; f++) {
+        drawHero(ctx, (base + 1 + f) * frameSize, c, dir, f % 2 === 0 ? 0 : 1)
       }
     })
 
@@ -35,19 +41,51 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
     })
   }
 
-  // Zombie — 24x24, 2 frame walk, lengan ke depan
-  const zCanvas = scene.textures.createCanvas('zombie', frameSize * 2, frameSize)
-  if (zCanvas) {
-    const ctx = zCanvas.getContext()
-    ctx.imageSmoothingEnabled = false
-    drawZombie(ctx, 0, false)
-    drawZombie(ctx, frameSize, true)
-    zCanvas.refresh()
-    scene.textures.addSpriteSheet('zombie', zCanvas, {
-      frameWidth: frameSize,
-      frameHeight: frameSize,
-    })
-  }
+    // Zombie — 24x24, 4 frame walk (smooth, ga kaku)
+    const zCanvas = scene.textures.createCanvas('zombie', frameSize * 4, frameSize)
+    if (zCanvas) {
+      const ctx = zCanvas.getContext()
+      ctx.imageSmoothingEnabled = false
+      for (let f = 0; f < 4; f++) {
+        drawZombie(ctx, f * frameSize, f % 2 === 1)
+      }
+      zCanvas.refresh()
+      scene.textures.addSpriteSheet('zombie', zCanvas, {
+        frameWidth: frameSize,
+        frameHeight: frameSize,
+      })
+    }
+
+    // Zombie runner — 24x24, postur lari, rambut gondrong kusut
+    const rCanvas = scene.textures.createCanvas('zombie_runner', frameSize * 4, frameSize)
+    if (rCanvas) {
+      const ctx = rCanvas.getContext()
+      ctx.imageSmoothingEnabled = false
+      for (let f = 0; f < 4; f++) {
+        drawZombieRunner(ctx, f * frameSize, f % 2 === 1)
+      }
+      rCanvas.refresh()
+      scene.textures.addSpriteSheet('zombie_runner', rCanvas, {
+        frameWidth: frameSize,
+        frameHeight: frameSize,
+      })
+    }
+
+    // Zombie brute — 32x32, badan lebar, baju robek, perban
+    const bruteSize = 32
+    const bruteCanvas = scene.textures.createCanvas('zombie_brute', bruteSize * 4, bruteSize)
+    if (bruteCanvas) {
+      const ctx = bruteCanvas.getContext()
+      ctx.imageSmoothingEnabled = false
+      for (let f = 0; f < 4; f++) {
+        drawZombieBrute(ctx, f * bruteSize, f % 2 === 1)
+      }
+      bruteCanvas.refresh()
+      scene.textures.addSpriteSheet('zombie_brute', bruteCanvas, {
+        frameWidth: bruteSize,
+        frameHeight: bruteSize,
+      })
+    }
 
   // Zombie raja (boss) — 48x48 detail
   const bossSize = frameSize * 2
@@ -88,6 +126,12 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
   const drawWheel = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
     px(ctx, x, y, 4, 4, OUTLINE)
     px(ctx, x + 1, y + 1, 2, 2, '#555555')
+    // Hub roda (detail kecil — ga kotak polos)
+    px(ctx, x + 1, y + 1, 1, 1, '#9a9a9a')
+  }
+  const drawShadow = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => {
+    px(ctx, x, y, w, h, 'rgba(0,0,0,0.3)')
+    px(ctx, x + 1, y + 1, w - 2, Math.max(1, h - 2), 'rgba(0,0,0,0.15)')
   }
 
   // Mobil — 28x16 (samping), 3 warna
@@ -102,6 +146,8 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
     const ctx = cv.getContext()
     ctx.imageSmoothingEnabled = false
 
+    // Bayangan bawah
+    drawShadow(ctx, 0, 13, 28, 3)
     // Badan bawah
     px(ctx, 1, 8, 26, 6, OUTLINE)
     px(ctx, 2, 8, 24, 5, c.body)
@@ -111,15 +157,22 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
     // Kabin / atap
     px(ctx, 7, 3, 14, 6, OUTLINE)
     px(ctx, 8, 3, 12, 5, c.roof)
-    // Kaca depan & belakang
+    // Kaca depan & belakang + refleksi
     px(ctx, 8, 4, 3, 3, '#aed6f1')
     px(ctx, 17, 4, 3, 3, '#aed6f1')
-    // Lampu depan/belakang
-    px(ctx, 1, 10, 1, 2, '#f9e79f')
-    px(ctx, 26, 10, 1, 2, '#e74c3c')
-    // Roda
-    drawWheel(ctx, 4, 12)
-    drawWheel(ctx, 20, 12)
+    px(ctx, 9, 4, 1, 2, 'rgba(255,255,255,0.7)') // kilau kaca
+    px(ctx, 18, 4, 1, 2, 'rgba(255,255,255,0.7)')
+    // Spion
+    px(ctx, 6, 4, 1, 2, c.dark)
+    px(ctx, 21, 4, 1, 2, c.dark)
+    // Lampu depan menyala (tema malam — glow)
+    px(ctx, 1, 10, 1, 2, '#fff3b0')
+    px(ctx, 0, 10, 1, 2, 'rgba(255,243,176,0.5)') // glow
+    // Lampu belakang merah
+    px(ctx, 26, 10, 1, 2, '#ff2d2d')
+    px(ctx, 27, 10, 1, 2, 'rgba(255,45,45,0.5)')
+    // Garis body highlight (bukan flat)
+    px(ctx, 3, 9, 22, 1, 'rgba(255,255,255,0.15)')
 
     cv.refresh()
     scene.textures.addSpriteSheet(c.id, cv, { frameWidth: 28, frameHeight: 16 })
@@ -130,6 +183,8 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
   if (mv) {
     const ctx = mv.getContext()
     ctx.imageSmoothingEnabled = false
+    // Bayangan
+    drawShadow(ctx, 0, 13, 14, 3)
     // Roda
     drawWheel(ctx, 1, 10)
     drawWheel(ctx, 9, 10)
@@ -141,10 +196,13 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
     px(ctx, 2, 3, 5, 2, '#4a4a4a')
     // Jok
     px(ctx, 6, 3, 4, 2, '#7b241c')
-    // Lampu depan
-    px(ctx, 11, 7, 2, 1, '#f9e79f')
+    // Lampu depan menyala
+    px(ctx, 11, 7, 2, 1, '#fff3b0')
+    px(ctx, 12, 7, 2, 1, 'rgba(255,243,176,0.5)')
     // Spion
     px(ctx, 3, 2, 1, 2, '#4a4a4a')
+    // Highlight rangka
+    px(ctx, 5, 6, 1, 3, 'rgba(255,255,255,0.15)')
     mv.refresh()
     scene.textures.addSpriteSheet('vehicle_motor', mv, { frameWidth: 14, frameHeight: 16 })
   }
@@ -154,6 +212,8 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
   if (bv) {
     const ctx = bv.getContext()
     ctx.imageSmoothingEnabled = false
+    // Bayangan
+    drawShadow(ctx, 0, 11, 16, 3)
     // Roda
     drawWheel(ctx, 0, 8)
     drawWheel(ctx, 12, 8)
@@ -168,6 +228,8 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
     px(ctx, 6, 3, 4, 1, '#2c3e50')
     // Pedal
     px(ctx, 5, 9, 2, 1, '#7f8c8d')
+    // Highlight rangka
+    px(ctx, 4, 5, 1, 1, 'rgba(255,255,255,0.4)')
     bv.refresh()
     scene.textures.addSpriteSheet('vehicle_bike', bv, { frameWidth: 16, frameHeight: 14 })
   }
@@ -175,7 +237,7 @@ export function generateVehicleTextures(scene: Phaser.Scene) {
 
 // ---- Detail pixel-art ----
 
-type HeroPalette = { skin: string; hair: string; shirt: string; pants: string; glasses: boolean }
+type HeroPalette = { skin: string; hair: string; shirt: string; pants: string; glasses: boolean; shoes: string }
 
 const OUTLINE = '#1a1a1a'
 
@@ -184,11 +246,13 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(x, y, w, h)
 }
 
-function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir: string, step: boolean) {
+function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir: string, step: number) {
   const s = c.skin
   const h = c.hair
   const shirt = c.shirt
-  const legLift = step ? 1 : 0
+  // step: -1 = idle (kaki rapat), 0/1 = walk (kaki bergantian)
+  const legLift = step < 0 ? 0 : step
+  const idle = step < 0
 
   // Bayangan tipis di bawah kaki
   px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
@@ -196,14 +260,22 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   // Kaki (belakang)
   px(ctx, ox + 6, 17, 4, 6, OUTLINE)
   px(ctx, ox + 14, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 7, 17, 2, 5 - legLift, '#4a4f5c')
-  px(ctx, ox + 15, 17, 2, 5 + legLift, '#4a4f5c')
+  px(ctx, ox + 7, 17, 2, idle ? 5 : 5 - legLift, '#4a4f5c')
+  px(ctx, ox + 15, 17, 2, idle ? 5 : 5 + legLift, '#4a4f5c')
+  // Sepatu berwarna (ciri khas tiap karakter)
+  px(ctx, ox + 6, 21, 4, 2, OUTLINE)
+  px(ctx, ox + 14, 21, 4, 2, OUTLINE)
+  px(ctx, ox + 7, 21, 3, 1, c.shoes)
 
   // Badan (baju)
   px(ctx, ox + 4, 10, 16, 8, OUTLINE)
   px(ctx, ox + 6, 10, 12, 8, shirt)
   // Kancing / detail baju
   px(ctx, ox + 11, 13, 2, 3, 'rgba(255,255,255,0.25)')
+  // Idle bob: napas — badan turun-naik halus (2px di frame idle)
+  const bodyY = idle ? 1 : 0
+  px(ctx, ox + 4, 10 + bodyY, 16, 8, OUTLINE)
+  px(ctx, ox + 6, 10 + bodyY, 12, 8, shirt)
 
   // Tangan
   if (dir === 'left' || dir === 'right') {
@@ -349,4 +421,106 @@ function drawBoss(ctx: CanvasRenderingContext2D) {
 
   // Luka di pipi
   px(ctx, 12, 8, 2, 4, '#7a2e2e')
+}
+
+// Zombie runner — lari, rambut gondrong, baju olahraga robek
+function drawZombieRunner(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#a8c8a0'
+  const skinDark = '#7fa877'
+  const cloth = '#8e3b3b' // merah kusam
+  const legLift = step ? 2 : 0
+
+  px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
+
+  // Kaki lari — angkat tinggi (beda sama walker)
+  px(ctx, ox + 5, 16, 4, 7, OUTLINE)
+  px(ctx, ox + 15, 16, 4, 7, OUTLINE)
+  px(ctx, ox + 6, 16, 2, 7 - legLift, skinDark)
+  px(ctx, ox + 16, 16, 2, 7 + legLift, skinDark)
+
+  // Badan condong ke depan
+  px(ctx, ox + 3, 9, 18, 9, OUTLINE)
+  px(ctx, ox + 4, 10, 16, 7, cloth)
+  // Garis tengah baju
+  px(ctx, ox + 10, 10, 2, 7, 'rgba(0,0,0,0.3)')
+  // Sobekan
+  px(ctx, ox + 6, 12, 3, 2, skinDark)
+
+  // Tangan ayun (satu ke depan, satu ke belakang)
+  px(ctx, ox + 2, 9, 2, 7, skin)
+  px(ctx, ox + 20, 8, 2, 6, skin)
+
+  // Kepala
+  px(ctx, ox + 6, 1, 12, 9, OUTLINE)
+  px(ctx, ox + 8, 2, 8, 7, skin)
+
+  // Rambut gondrong kusut
+  px(ctx, ox + 6, 0, 12, 4, '#3a2a1a')
+  px(ctx, ox + 5, 2, 2, 5, '#3a2a1a')
+  px(ctx, ox + 5, 5, 1, 3, '#3a2a1a')
+
+  // Mata merah
+  px(ctx, ox + 9, 5, 2, 2, '#ff2d2d')
+  px(ctx, ox + 14, 5, 2, 2, '#ff2d2d')
+  px(ctx, ox + 10, 5, 1, 1, '#ffb3b3')
+
+  // Luka kepala
+  px(ctx, ox + 16, 3, 1, 2, '#7a2e2e')
+}
+
+// Zombie brute — 32x32, badan besar, perban, bekas luka
+function drawZombieBrute(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+  const skin = '#7fa07f'
+  const skinDark = '#5c7c5c'
+  const cloth = '#4a3a4a' // ungu kusam
+  const legLift = step ? 1 : 0
+
+  px(ctx, ox + 8, 30, 16, 2, 'rgba(0,0,0,0.3)')
+
+  // Kaki tebal
+  px(ctx, ox + 6, 24, 8, 8, OUTLINE)
+  px(ctx, ox + 18, 24, 8, 8, OUTLINE)
+  px(ctx, ox + 7, 24, 6, 8 - legLift, skinDark)
+  px(ctx, ox + 19, 24, 6, 8 + legLift, skinDark)
+
+  // Badan besar (lebih lebar dari kepala)
+  px(ctx, ox + 2, 14, 28, 12, OUTLINE)
+  px(ctx, ox + 4, 14, 24, 12, cloth)
+  // Perban
+  px(ctx, ox + 10, 18, 12, 3, '#d8d0c0')
+  px(ctx, ox + 12, 18, 2, 3, '#b0a890')
+  // Sabuk
+  px(ctx, ox + 4, 24, 24, 3, '#3a2a1a')
+  px(ctx, ox + 14, 24, 5, 3, '#c9a227')
+  // Sobekan luka
+  px(ctx, ox + 6, 16, 4, 3, '#7a2e2e')
+  px(ctx, ox + 24, 20, 4, 3, '#7a2e2e')
+
+  // Tangan besar
+  px(ctx, ox + 2, 12, 4, 10, skin)
+  px(ctx, ox + 26, 12, 4, 10, skin)
+  px(ctx, ox + 1, 10, 3, 4, skin)
+  px(ctx, ox + 28, 10, 3, 4, skin)
+
+  // Leher & kepala
+  px(ctx, ox + 13, 12, 6, 3, skin)
+  px(ctx, ox + 7, 2, 18, 12, OUTLINE)
+  px(ctx, ox + 9, 2, 14, 10, skin)
+
+  // Rambut pendek botak sebagian
+  px(ctx, ox + 7, 1, 18, 3, '#1a2f1a')
+  px(ctx, ox + 12, 0, 4, 2, '#1a2f1a')
+
+  // Mata merah kecil
+  px(ctx, ox + 12, 6, 3, 3, '#e63946')
+  px(ctx, ox + 19, 6, 3, 3, '#e63946')
+  px(ctx, ox + 13, 7, 1, 1, '#ff9a9a')
+
+  // Mulut lebar bergigi
+  px(ctx, ox + 11, 11, 12, 3, '#2b2b2b')
+  px(ctx, ox + 13, 11, 3, 2, '#e8e0c8')
+  px(ctx, ox + 19, 11, 3, 2, '#e8e0c8')
+
+  // Luka di dahi
+  px(ctx, ox + 15, 3, 3, 1, '#7a2e2e')
 }

@@ -94,6 +94,20 @@ export class StoryScene extends Phaser.Scene {
 
   create() {
     const { width, height } = this.scale
+    // Font size relatif layar — anti overflow di portrait sempit (HP)
+    const fs = (w: number, h: number) => Math.round(Math.min(width * w, height * h))
+    // Fit-to-width: shrink sampai muat lebar layar (judul bab panjang)
+    const fitFont = (text: string, size: number, fam: string, maxW: number) => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      if (!ctx) return size
+      ctx.font = `${size}px ${fam}`
+      let s = size
+      while (s > 12 && ctx.measureText(text).width > maxW) {
+        s -= 2
+        ctx.font = `${s}px ${fam}`
+      }
+      return s
+    }
     this.chapterIndex = 0
     this.lineIndex = 0
 
@@ -112,10 +126,12 @@ export class StoryScene extends Phaser.Scene {
     bg.fillGradientStyle(0x0f0f23, 0x1a1a2e, 0x0f0f23, 0x16213e, 1)
     bg.fillRect(0, 0, width, height)
 
+    // Judul bab — fit-to-width biar ga kepotong ("Bab 7: Menuju Sarang Zombie" panjang)
+    const titleSize = fitFont(chapter.title, fs(0.12, 0.058), '"Comic Sans MS", cursive', width * 0.9)
     this.add
       .text(width / 2, height * 0.15, chapter.title, {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '40px',
+        fontSize: `${titleSize}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
         strokeThickness: 6,
@@ -125,7 +141,7 @@ export class StoryScene extends Phaser.Scene {
     this.storyText = this.add
       .text(width / 2, height * 0.55, '', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '26px',
+        fontSize: `${fs(0.072, 0.038)}px`,
         color: '#e8e8f0',
         align: 'center',
         wordWrap: { width: width * 0.8 },
@@ -135,7 +151,7 @@ export class StoryScene extends Phaser.Scene {
     this.add
       .text(width / 2, height * 0.88, 'KLIK / TEKAN SPASI untuk lanjut ▶', {
         fontFamily: 'sans-serif',
-        fontSize: '18px',
+        fontSize: `${fs(0.05, 0.025)}px`,
         color: '#a8dadc',
       })
       .setOrigin(0.5)

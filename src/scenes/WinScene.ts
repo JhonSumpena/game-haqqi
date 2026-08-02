@@ -8,6 +8,8 @@ export class WinScene extends Phaser.Scene {
 
   create() {
     const { width, height } = this.scale
+    // Font size relatif layar — anti overflow di portrait sempit (HP)
+    const fs = (w: number, h: number) => Math.round(Math.min(width * w, height * h))
 
     const bg = this.add.graphics()
     bg.fillGradientStyle(0x1a2a1a, 0x0f1f0f, 0x1a2a1a, 0x0f1f0f, 1)
@@ -16,7 +18,7 @@ export class WinScene extends Phaser.Scene {
     this.add
       .text(width / 2, height * 0.25, '🎉 SELAMAT! 🎉', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '56px',
+        fontSize: `${fs(0.17, 0.08)}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
         strokeThickness: 8,
@@ -26,7 +28,7 @@ export class WinScene extends Phaser.Scene {
     this.add
       .text(width / 2, height * 0.42, 'Haqi, Nafis & Shaka berhasil selamat!\nZombie raja dikalahkan, Shaka bebas!', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '24px',
+        fontSize: `${fs(0.065, 0.034)}px`,
         color: '#e8e8f0',
         align: 'center',
         wordWrap: { width: width * 0.8 },
@@ -36,7 +38,7 @@ export class WinScene extends Phaser.Scene {
     this.add
       .text(width / 2, height * 0.58, 'Kalian PEMBERANI! 💪', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '30px',
+        fontSize: `${fs(0.085, 0.042)}px`,
         color: '#2ecc71',
       })
       .setOrigin(0.5)
@@ -44,7 +46,7 @@ export class WinScene extends Phaser.Scene {
     const playBtn = this.add
       .text(width / 2, height * 0.72, '🔄 MAIN LAGI', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '26px',
+        fontSize: `${fs(0.075, 0.038)}px`,
         color: '#1a1a2e',
         backgroundColor: '#ffd93d',
         padding: { x: 20, y: 10 },

@@ -1,6 +1,7 @@
 import Phaser from 'phaser'
 import { generateCharacterAtlases, generateVehicleTextures } from '../sprites'
 import { generateItemTextures } from '../items'
+import { generateRoadTextures } from '../road'
 import { MUSIC_FILES } from '../audio'
 
 export class BootScene extends Phaser.Scene {
@@ -50,13 +51,15 @@ export class BootScene extends Phaser.Scene {
     generateVehicleTextures(this)
     // Sprite item healing (procedural — gerobak cimol, es teler, dll)
     generateItemTextures(this)
+    // Road texture procedural (aspal noise, retak — anti kotak2)
+    generateRoadTextures(this)
 
     // Loading screen singkat
     const { width, height } = this.scale
     this.add
       .text(width / 2, height / 2, 'Memuat... 🧟', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '32px',
+        fontSize: `${Math.round(Math.min(width * 0.1, height * 0.05))}px`,
         color: '#ffd93d',
       })
       .setOrigin(0.5)

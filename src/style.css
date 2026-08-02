@@ -36,69 +36,8 @@ body {
   image-rendering: crisp-edges;
 }
 
-/* Overlay portrait: muncul kalau layar lebih tinggi dari lebar */
-#rotate-overlay {
-  display: none;
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  background: linear-gradient(160deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  color: #fff;
-  padding: 24px;
-}
 
-#rotate-overlay .rotate-box {
-  animation: rotate-hint 1.6s ease-in-out infinite;
-}
-
-#rotate-overlay .phone-icon {
-  font-size: 64px;
-  margin-bottom: 16px;
-}
-
-#rotate-overlay h2 {
-  font-size: 28px;
-  font-weight: 800;
-  margin-bottom: 8px;
-  color: #ffd93d;
-}
-
-#rotate-overlay p {
-  font-size: 16px;
-  color: #a8b2c8;
-  max-width: 280px;
-  margin: 0 auto;
-  line-height: 1.5;
-}
-
-@keyframes rotate-hint {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(90deg); }
-}
-
-/* Mode portrait → tampilkan overlay, sembunyikan game */
-/* body.portrait di-set via JS (main.ts) — lebih reliable dari CSS media query di webview */
-body.portrait #rotate-overlay {
-  display: flex;
-}
-body.portrait #app {
-  visibility: hidden;
-}
-
-/* Fallback CSS media query (browser yang ga support JS class) */
-@media (orientation: portrait) {
-  body:not(.js-orientation) #rotate-overlay {
-    display: flex;
-  }
-  body:not(.js-orientation) #app {
-    visibility: hidden;
-  }
-}
-
-/* ===== Tombol Attack (mobile touch) ===== */
+/* ===== Tombol Attack (mobile touch) — ala Pocket Rogues ===== */
 #attack-btn {
   position: fixed;
   right: max(20px, env(safe-area-inset-right));
@@ -106,8 +45,11 @@ body.portrait #app {
   width: clamp(64px, 20vmin, 92px);
   height: clamp(64px, 20vmin, 92px);
   border-radius: 50%;
-  border: 3px solid rgba(255, 217, 61, 0.7);
-  background: radial-gradient(circle at 30% 30%, rgba(255, 107, 107, 0.85), rgba(200, 30, 30, 0.75));
+  border: 3px solid rgba(255, 217, 61, 0.85);
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 150, 130, 0.95), rgba(190, 30, 30, 0.9)),
+    radial-gradient(circle at 50% 50%, rgba(30, 8, 8, 0.6), rgba(30, 8, 8, 0.85));
+  background-blend-mode: overlay;
   color: #fff;
   font-size: 36px;
   font-weight: 800;
@@ -115,15 +57,31 @@ body.portrait #app {
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  box-shadow: 0 4px 20px rgba(255, 60, 60, 0.4);
+  box-shadow:
+    0 0 0 4px rgba(10, 8, 16, 0.65),
+    0 6px 24px rgba(255, 60, 60, 0.35),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.4);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+#attack-btn.pressed {
+  transform: scale(0.88);
+  box-shadow:
+    0 0 0 4px rgba(10, 8, 16, 0.65),
+    0 2px 10px rgba(255, 60, 60, 0.25),
+    inset 0 2px 8px rgba(0, 0, 0, 0.6);
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 180, 160, 1), rgba(230, 50, 50, 0.95)),
+    radial-gradient(circle at 50% 50%, rgba(30, 8, 8, 0.7), rgba(30, 8, 8, 0.9));
+  background-blend-mode: overlay;
 }
 
 #attack-btn:active {
-  transform: scale(0.9);
-  background: radial-gradient(circle at 30% 30%, rgba(255, 140, 140, 0.95), rgba(230, 50, 50, 0.9));
+  transform: scale(0.88);
 }
 
 /* Tampilkan tombol attack hanya saat touch device */

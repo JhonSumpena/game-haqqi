@@ -17,6 +17,11 @@ export const ITEM_TYPES: ItemType[] = [
   { id: 'nasuduk', name: 'Nasi Uduk', heal: 1, color: 0xf9c74f, weight: 1 },
   { id: 'sate', name: 'Sate', heal: 1, color: 0xe07a5f, weight: 1 },
   { id: 'bakso', name: 'Bakso', heal: 1, color: 0x8d99ae, weight: 1 },
+  // Heal lebih besar — biar ga gampang mati
+  { id: 'pecel', name: 'Pecel Lele', heal: 2, color: 0xd4a373, weight: 0.7 },
+  { id: 'sotobetawi', name: 'Soto Betawi', heal: 2, color: 0xf4a261, weight: 0.7 },
+  { id: 'sopbuntut', name: 'Sop Buntut', heal: 3, color: 0xb5651d, weight: 0.4 },
+  { id: 'rujak', name: 'Rujak', heal: 1, color: 0xe63946, weight: 0.8 },
 ]
 
 // Gambar sprite item procedural (fallback tanpa asset PNG eksternal)
@@ -111,6 +116,80 @@ export function generateItemTextures(scene: Phaser.Scene) {
         ctx.arc(cx, cy, 2.4, 0, Math.PI * 2)
         ctx.fill()
       }
+    } else if (it.id === 'pecel') {
+      // piring + sambal kacang + lele
+      ctx.fillStyle = '#e8e0d0'
+      ctx.beginPath()
+      ctx.ellipse(8, 10, 6, 3.5, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = '#b0a890'
+      ctx.lineWidth = 1
+      ctx.stroke()
+      ctx.fillStyle = '#a05a2c'
+      ctx.beginPath()
+      ctx.arc(8, 8, 4, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#f9c74f'
+      ctx.beginPath()
+      ctx.arc(6, 6, 1.5, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (it.id === 'sotobetawi') {
+      // mangkok kuah kuning + daging
+      ctx.fillStyle = '#f4a261'
+      ctx.beginPath()
+      ctx.arc(8, 9, 6, 0, Math.PI)
+      ctx.fill()
+      ctx.strokeStyle = '#8b5a2b'
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      ctx.fillStyle = '#e9c46a'
+      ctx.fillRect(3, 8, 10, 3)
+      ctx.fillStyle = '#d4a373'
+      ctx.beginPath()
+      ctx.arc(6, 6, 2, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(10, 6, 2, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (it.id === 'sopbuntut') {
+      // mangkok + tulang buntut
+      ctx.fillStyle = '#8b5a2b'
+      ctx.beginPath()
+      ctx.arc(8, 9, 6, 0, Math.PI)
+      ctx.fill()
+      ctx.strokeStyle = '#5c3414'
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      ctx.fillStyle = '#e9c46a'
+      ctx.fillRect(3, 8, 10, 3)
+      ctx.strokeStyle = '#e8e0c8'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(5, 3)
+      ctx.quadraticCurveTo(8, 7, 11, 3)
+      ctx.stroke()
+      ctx.fillStyle = '#e8e0c8'
+      ctx.beginPath()
+      ctx.arc(5, 3, 1.5, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(11, 3, 1.5, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (it.id === 'rujak') {
+      // mangkok + buah campur
+      ctx.fillStyle = '#e63946'
+      ctx.beginPath()
+      ctx.arc(8, 9, 6, 0, Math.PI)
+      ctx.fill()
+      ctx.strokeStyle = '#7a2e2e'
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      ctx.fillStyle = '#f9c74f'
+      ctx.fillRect(3, 8, 10, 3)
+      ctx.fillStyle = '#2a9d8f'
+      ctx.fillRect(5, 5, 3, 2)
+      ctx.fillStyle = '#e9c46a'
+      ctx.fillRect(9, 4, 3, 3)
     }
 
     canvas.refresh()
