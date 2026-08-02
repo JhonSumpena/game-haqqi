@@ -20,6 +20,8 @@ export const WEAPONS: Record<string, Weapon> = {
   stick: { id: 'stick', name: 'Kayu Tajam', damage: 1, range: 48, color: 0x8b5a2b },
   police: { id: 'police', name: 'Senjata Polisi', damage: 2, range: 60, color: 0x3a3a6a },
   bat: { id: 'bat', name: 'Stik Bisbol', damage: 3, range: 64, color: 0xc0392b },
+  katana: { id: 'katana', name: 'Katana Sakti', damage: 4, range: 68, color: 0x9aa5b1 },
+  shotgun: { id: 'shotgun', name: 'Shotgun', damage: 5, range: 72, color: 0x5a3a2a },
 }
 
 // Armor — kurangi damage zombie masuk (reduction = % dikurangi, min 1)
@@ -36,6 +38,7 @@ export const ARMORS: Armor[] = [
   { id: 'rompi', name: 'Rompi Polisi', reduction: 0.25, color: 0x2c3e6b, price: 30 },
   { id: 'jaket', name: 'Jaket Kulit', reduction: 0.4, color: 0x5a3a2a, price: 60 },
   { id: 'besi', name: 'Baju Zirah', reduction: 0.55, color: 0x9aa5b1, price: 120 },
+  { id: 'titan', name: 'Zirah Titan', reduction: 0.7, color: 0x2c2c3a, price: 280 },
 ]
 
 // ===== Job system — semua karakter bisa semua job =====
@@ -48,6 +51,14 @@ export interface Job {
   baseLuck: number
   baseVit: number
   attackType: 'melee' | 'ranged'
+  // Multiplier attack speed (1.0 = normal, >1 = lebih cepat)
+  atkSpeed: number
+  // Multiplier damage (1.0 = normal)
+  dmgMult: number
+  // Base crit chance %
+  critBase: number
+  // Jumlah target yang kena per attack (1 = single target)
+  aoe: number
   color: number
   desc: string
 }
@@ -56,26 +67,38 @@ export const JOBS: Job[] = [
   {
     id: 'fighter',
     name: 'Fighter',
-    baseStr: 5, baseAgi: 2, baseLuck: 1, baseVit: 4,
+    baseStr: 6, baseAgi: 1, baseLuck: 1, baseVit: 5,
     attackType: 'melee',
+    atkSpeed: 1.0,
+    dmgMult: 1.25,
+    critBase: 5,
+    aoe: 1,
     color: 0xc0392b,
-    desc: 'Tank garis depan. Damage tinggi, HP tebal, kuat nahan serangan. Cocok buat pemula.',
+    desc: 'Tank garis depan. HP paling tebal, damage paling tinggi per pukulan, tapi lambat. Nahan musuh biar party aman.',
   },
   {
     id: 'assassin',
     name: 'Assassin',
-    baseStr: 2, baseAgi: 5, baseLuck: 3, baseVit: 2,
+    baseStr: 3, baseAgi: 6, baseLuck: 4, baseVit: 1,
     attackType: 'melee',
+    atkSpeed: 1.15,
+    dmgMult: 0.9,
+    critBase: 20,
+    aoe: 3,
     color: 0x8e44ad,
-    desc: 'Pembunuh senyap. Serangan cepat, crit tinggi, gerak lincah. Kalahkan musuh sebelum sempat balas.',
+    desc: 'Pembunuh senyap. Gerak lincah, crit tinggi. Serangan menyapu 3 musuh sekaligus — tebas kerumunan.',
   },
   {
     id: 'archer',
     name: 'Archer',
-    baseStr: 2, baseAgi: 4, baseLuck: 2, baseVit: 2,
+    baseStr: 2, baseAgi: 5, baseLuck: 3, baseVit: 1,
     attackType: 'ranged',
+    atkSpeed: 1.35,
+    dmgMult: 0.85,
+    critBase: 15,
+    aoe: 1,
     color: 0x27ae60,
-    desc: 'Penembak jitu. Serang dari jauh pakai panah, aman dari bahaya. Gesit + AGI tinggi buat kabur.',
+    desc: 'Penembak jitu. Serang dari jauh, attack speed tertinggi. Damage per panah kecil tapi DPS stabil + aman dari musuh.',
   },
 ]
 

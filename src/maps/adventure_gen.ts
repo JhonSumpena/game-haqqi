@@ -63,15 +63,21 @@ export function generateAdventureMap(floor: number): GeneratedMap {
     }
   }
 
-  // Koridor hubungin room — L-shaped
+  // Koridor hubungin room — L-shaped, 2 tile lebar (biar ga stuck pas papasan zombie)
   const connect = (a: { x: number; y: number; index: number }, b: { x: number; y: number; index: number }) => {
     const ax = a.x + Math.floor((rooms[a.index]?.w ?? 0) / 2)
     const ay = a.y + Math.floor((rooms[a.index]?.h ?? 0) / 2)
     const bx = b.x + Math.floor((rooms[b.index]?.w ?? 0) / 2)
     const by = b.y + Math.floor((rooms[b.index]?.h ?? 0) / 2)
-    // Horizontal dulu, terus vertikal
-    for (let x = Math.min(ax, bx); x <= Math.max(ax, bx); x++) if (grid[ay] && ay < rows) grid[ay][x] = 1
-    for (let y = Math.min(ay, by); y <= Math.max(ay, by); y++) if (grid[y] && bx < cols) grid[y][bx] = 1
+    // Horizontal dulu, terus vertikal — lebar 2 tile
+    for (let x = Math.min(ax, bx) - 1; x <= Math.max(ax, bx) + 1; x++) {
+      if (grid[ay] && ay < rows) grid[ay][x] = 1
+      if (grid[ay + 1] && ay + 1 < rows) grid[ay + 1][x] = 1
+    }
+    for (let y = Math.min(ay, by); y <= Math.max(ay, by) + 1; y++) {
+      if (grid[y] && bx < cols) grid[y][bx] = 1
+      if (grid[y] && bx + 1 < cols) grid[y][bx + 1] = 1
+    }
   }
   for (let i = 1; i < rooms.length; i++) {
     connect(rooms[i - 1], rooms[i])

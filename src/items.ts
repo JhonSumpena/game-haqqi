@@ -1,6 +1,6 @@
 import Phaser from 'phaser'
 import { DISPLAY_TILE } from './config'
-import { MAP_COLS, MAP_ROWS, ROAD_MASK } from './maps/jagakarsa_layout'
+import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS } from './maps/jagakarsa_layout'
 
 // Item healing jalanan Jakarta — semua +1 HP
 export interface ItemType {
@@ -197,10 +197,13 @@ export function generateItemTextures(scene: Phaser.Scene) {
   }
 }
 
-// Cek tile valid untuk spawn item: jalan & bukan dekat spawn/exit
+// Cek tile valid untuk spawn item: jalan & bukan dekat spawn/exit & bukan di dalam bangunan
 function canSpawnItem(tx: number, ty: number, spawn: { x: number; y: number }, exit: { x: number; y: number }): boolean {
   if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return false
   if (ROAD_MASK[ty * MAP_COLS + tx] !== '1') return false
+  // Item nyangkut di bangunan kalau tile ketutup building rect — cek overlap
+  const insideBuilding = BUILDINGS.some((b) => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h)
+  if (insideBuilding) return false
   const dxs = Math.abs(tx - spawn.x)
   const dys = Math.abs(ty - spawn.y)
   const dxe = Math.abs(tx - exit.x)

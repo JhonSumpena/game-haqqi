@@ -26,9 +26,9 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
       const base = di * FRAMES_PER_DIR
       // Idle (frame 0) — pose berdiri
       drawHero(ctx, base * frameSize, c, dir, -1)
-      // Walk cycle 4 frame — kaki bergantian smooth
+      // Walk cycle 4 frame — gait natural: maju, passing, undur, passing
       for (let f = 0; f < 4; f++) {
-        drawHero(ctx, (base + 1 + f) * frameSize, c, dir, f % 2 === 0 ? 0 : 1)
+        drawHero(ctx, (base + 1 + f) * frameSize, c, dir, f)
       }
     })
 
@@ -39,13 +39,13 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
     })
   }
 
-    // Zombie — 24x24, 4 frame walk (smooth, ga kaku)
+    // Zombie — 24x24, 4 frame walk (gait goyah ala zombie)
     const zCanvas = scene.textures.createCanvas('zombie', frameSize * 4, frameSize)
     if (zCanvas) {
       const ctx = zCanvas.getContext()
       ctx.imageSmoothingEnabled = false
       for (let f = 0; f < 4; f++) {
-        drawZombie(ctx, f * frameSize, f % 2 === 1)
+        drawZombie(ctx, f * frameSize, f)
       }
       zCanvas.refresh()
       scene.textures.addSpriteSheet('zombie', zCanvas, {
@@ -60,7 +60,7 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
       const ctx = rCanvas.getContext()
       ctx.imageSmoothingEnabled = false
       for (let f = 0; f < 4; f++) {
-        drawZombieRunner(ctx, f * frameSize, f % 2 === 1)
+        drawZombieRunner(ctx, f * frameSize, f)
       }
       rCanvas.refresh()
       scene.textures.addSpriteSheet('zombie_runner', rCanvas, {
@@ -178,7 +178,7 @@ export function generateCosmeticAtlases(scene: Phaser.Scene) {
         const base = di * FRAMES_PER_DIR
         drawHero(ctx, base * frameSize, palette, dir, -1, cos)
         for (let f = 0; f < 4; f++) {
-          drawHero(ctx, (base + 1 + f) * frameSize, palette, dir, f % 2 === 0 ? 0 : 1, cos)
+          drawHero(ctx, (base + 1 + f) * frameSize, palette, dir, f, cos)
         }
       })
       canvas.refresh()
@@ -443,87 +443,95 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   const h = c.hair
   const shirt = cos?.shirt ?? c.shirt
   const pants = cos?.pants ?? c.pants
-  // step: -1 = idle (kaki rapat), 0/1 = walk (kaki bergantian)
-  const legLift = step < 0 ? 0 : step
+  // step: -1 = idle (kaki rapat, napas bob), 0-3 = walk cycle:
+  // 0 = kaki kiri maju, 1 = passing (badan naik), 2 = kaki kanan maju, 3 = passing
   const idle = step < 0
+  const s0 = idle ? 0 : step
+  // Body bob: stance (0,2) badan turun, passing (1,3) badan naik → bounce alami
+  const bodyY = idle ? 1 : s0 % 2 === 1 ? -1 : 0
+  // Lift + geser tiap kaki — kaki maju angkat tinggi & geser ke depan
+  const liftL = idle ? 0 : s0 === 0 ? 2 : s0 === 2 ? 0 : 1
+  const liftR = idle ? 0 : s0 === 2 ? 2 : s0 === 0 ? 0 : 1
+  const offL = idle ? 0 : s0 === 0 ? -1 : s0 === 2 ? 1 : 0
+  const offR = idle ? 0 : s0 === 2 ? -1 : s0 === 0 ? 1 : 0
 
   // Bayangan tipis di bawah kaki
   px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
 
   // Cape — di belakang badan (paling awal biar ketutup badan)
   if (cos?.cape) {
-    px(ctx, ox + 1, 8, 22, 13, cos.cape)
-    px(ctx, ox + 1, 8, 22, 2, OUTLINE)
-    px(ctx, ox + 21, 9, 1, 10, OUTLINE)
-    px(ctx, ox + 2, 8, 1, 12, OUTLINE)
+    px(ctx, ox + 1, 8 + bodyY, 22, 13, cos.cape)
+    px(ctx, ox + 1, 8 + bodyY, 22, 2, OUTLINE)
+    px(ctx, ox + 21, 9 + bodyY, 1, 10, OUTLINE)
+    px(ctx, ox + 2, 8 + bodyY, 1, 12, OUTLINE)
   }
 
-  // Kaki (belakang)
-  px(ctx, ox + 6, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 14, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 7, 17, 2, idle ? 5 : 5 - legLift, pants)
-  px(ctx, ox + 15, 17, 2, idle ? 5 : 5 + legLift, pants)
+  // Kaki (belakang) — lift beda tiap fase, geser sesuai arah langkah
+  px(ctx, ox + 6 + offL, 17, 4, 6, OUTLINE)
+  px(ctx, ox + 14 + offR, 17, 4, 6, OUTLINE)
+  px(ctx, ox + 7 + offL, 17, 2, 6 - liftL, pants)
+  px(ctx, ox + 15 + offR, 17, 2, 6 - liftR, pants)
   // Sepatu berwarna (ciri khas tiap karakter)
-  px(ctx, ox + 6, 21, 4, 2, OUTLINE)
-  px(ctx, ox + 14, 21, 4, 2, OUTLINE)
-  px(ctx, ox + 7, 21, 3, 1, c.shoes)
+  px(ctx, ox + 6 + offL, 21, 4, 2, OUTLINE)
+  px(ctx, ox + 14 + offR, 21, 4, 2, OUTLINE)
+  px(ctx, ox + 7 + offL, 21, 3, 1, c.shoes)
 
-  // Badan (baju)
-  px(ctx, ox + 4, 10, 16, 8, OUTLINE)
-  px(ctx, ox + 6, 10, 12, 8, shirt)
-  // Emblem di dada (kosmetik superhero)
-  if (cos?.emblem) {
-    px(ctx, ox + 10, 12, 4, 3, cos.emblem)
-    px(ctx, ox + 11, 12, 2, 1, 'rgba(255,255,255,0.6)')
-  }
-  // Kancing / detail baju
-  if (!cos?.emblem) px(ctx, ox + 11, 13, 2, 3, 'rgba(255,255,255,0.25)')
-  // Idle bob: napas — badan turun-naik halus (2px di frame idle)
-  const bodyY = idle ? 1 : 0
+  // Badan (baju) — ikut body bob
   px(ctx, ox + 4, 10 + bodyY, 16, 8, OUTLINE)
   px(ctx, ox + 6, 10 + bodyY, 12, 8, shirt)
+  // Emblem di dada (kosmetik superhero)
+  if (cos?.emblem) {
+    px(ctx, ox + 10, 12 + bodyY, 4, 3, cos.emblem)
+    px(ctx, ox + 11, 12 + bodyY, 2, 1, 'rgba(255,255,255,0.6)')
+  }
+  // Kancing / detail baju
+  if (!cos?.emblem) px(ctx, ox + 11, 13 + bodyY, 2, 3, 'rgba(255,255,255,0.25)')
 
-  // Tangan
+  // Tangan — ayun berlawanan kaki (natural swing)
   if (dir === 'left' || dir === 'right') {
-    px(ctx, ox + 3, 11, 2, 5, s)
-    px(ctx, ox + 19, 11, 2, 5, s)
+    // Side view: tangan depan/belakang geser horizontal
+    const f = idle ? 0 : s0 === 0 ? -1 : s0 === 2 ? 1 : 0
+    px(ctx, ox + 3 + f, 11 + bodyY, 2, 5, s)
+    px(ctx, ox + 19 - f, 11 + bodyY, 2, 5, s)
   } else {
-    px(ctx, ox + 4, 11, 2, 5, s)
-    px(ctx, ox + 18, 11, 2, 5, s)
+    // Front/back: tangan naik-turun bergantian
+    const f = idle ? 0 : s0 === 0 ? 1 : s0 === 2 ? -1 : 0
+    px(ctx, ox + 4, 11 + bodyY - f, 2, 5, s)
+    px(ctx, ox + 18, 11 + bodyY + f, 2, 5, s)
   }
 
   // Leher
-  px(ctx, ox + 10, 9, 4, 2, s)
+  px(ctx, ox + 10, 9 + bodyY, 4, 2, s)
 
   // Kepala
-  px(ctx, ox + 6, 2, 12, 8, OUTLINE)
-  px(ctx, ox + 8, 2, 8, 7, s)
+  px(ctx, ox + 6, 2 + bodyY, 12, 8, OUTLINE)
+  px(ctx, ox + 8, 2 + bodyY, 8, 7, s)
 
   // Helm (kosmetik) ganti rambut
   if (cos?.helmet) {
-    px(ctx, ox + 6, 0, 12, 4, cos.helmet)
-    px(ctx, ox + 6, 2, 2, 3, cos.helmet)
-    px(ctx, ox + 16, 2, 2, 3, cos.helmet)
-    px(ctx, ox + 8, 0, 2, 1, cos.helmet)
-    px(ctx, ox + 14, 0, 2, 1, cos.helmet)
+    px(ctx, ox + 6, 0 + bodyY, 12, 4, cos.helmet)
+    px(ctx, ox + 6, 2 + bodyY, 2, 3, cos.helmet)
+    px(ctx, ox + 16, 2 + bodyY, 2, 3, cos.helmet)
+    px(ctx, ox + 8, 0 + bodyY, 2, 1, cos.helmet)
+    px(ctx, ox + 14, 0 + bodyY, 2, 1, cos.helmet)
   } else {
     // Rambut (ikal, menutup dahi)
-    px(ctx, ox + 6, 1, 12, 3, h)
-    px(ctx, ox + 6, 2, 2, 2, h)
-    px(ctx, ox + 16, 2, 2, 2, h)
-    px(ctx, ox + 8, 1, 2, 1, h)
-    px(ctx, ox + 14, 1, 2, 1, h)
+    px(ctx, ox + 6, 1 + bodyY, 12, 3, h)
+    px(ctx, ox + 6, 2 + bodyY, 2, 2, h)
+    px(ctx, ox + 16, 2 + bodyY, 2, 2, h)
+    px(ctx, ox + 8, 1 + bodyY, 2, 1, h)
+    px(ctx, ox + 14, 1 + bodyY, 2, 1, h)
   }
 
   // Mata: mask (kosmetik) > kacamata > normal
-  const eyeY = 5
+  const eyeY = 5 + bodyY
   if (cos?.mask) {
     // Mask superhero — strip gelap sepanjang mata
-    px(ctx, ox + 7, 4, 10, 3, cos.mask)
-    px(ctx, ox + 9, 5, 2, 2, '#ffffff')
-    px(ctx, ox + 14, 5, 2, 2, '#ffffff')
-    px(ctx, ox + 10, 5, 1, 1, '#2b2b2b')
-    px(ctx, ox + 15, 5, 1, 1, '#2b2b2b')
+    px(ctx, ox + 7, 4 + bodyY, 10, 3, cos.mask)
+    px(ctx, ox + 9, 5 + bodyY, 2, 2, '#ffffff')
+    px(ctx, ox + 14, 5 + bodyY, 2, 2, '#ffffff')
+    px(ctx, ox + 10, 5 + bodyY, 1, 1, '#2b2b2b')
+    px(ctx, ox + 15, 5 + bodyY, 1, 1, '#2b2b2b')
   } else if (c.glasses) {
     // Kacamata bulat Haqi
     px(ctx, ox + 7, eyeY - 1, 4, 4, OUTLINE)
@@ -542,49 +550,56 @@ function drawHero(ctx: CanvasRenderingContext2D, ox: number, c: HeroPalette, dir
   }
 
   // Mulut / alis
-  px(ctx, ox + 10, 8, 4, 1, '#b98a6a')
+  px(ctx, ox + 10, 8 + bodyY, 4, 1, '#b98a6a')
 }
 
-function drawZombie(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+function drawZombie(ctx: CanvasRenderingContext2D, ox: number, step: number) {
   const skin = '#8fbf8f'
   const skinDark = '#6da06d'
   const cloth = '#4a5d4a'
-  const legLift = step ? 1 : 0
+  // step: 0-3 gait goyah ala zombie — lift beda tiap fase + badan miring
+  const s0 = step % 4
+  const liftL = s0 === 0 ? 2 : s0 === 2 ? 0 : 1
+  const liftR = s0 === 2 ? 2 : s0 === 0 ? 0 : 1
+  const offL = s0 === 0 ? -1 : s0 === 2 ? 1 : 0
+  const offR = s0 === 2 ? -1 : s0 === 0 ? 1 : 0
+  // Goyah: badan miring pelan (1px) kiri-kanan
+  const sway = s0 % 2 === 0 ? 0 : 1
 
   px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
 
-  // Kaki
-  px(ctx, ox + 6, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 14, 17, 4, 6, OUTLINE)
-  px(ctx, ox + 7, 17, 2, 5 - legLift, skinDark)
-  px(ctx, ox + 15, 17, 2, 5 + legLift, skinDark)
+  // Kaki — lift beda tiap fase, geser goyah
+  px(ctx, ox + 6 + offL, 17, 4, 6, OUTLINE)
+  px(ctx, ox + 14 + offR, 17, 4, 6, OUTLINE)
+  px(ctx, ox + 7 + offL, 17, 2, 6 - liftL, skinDark)
+  px(ctx, ox + 15 + offR, 17, 2, 6 - liftR, skinDark)
 
-  // Badan compang-camping
-  px(ctx, ox + 4, 10, 16, 8, OUTLINE)
-  px(ctx, ox + 6, 10, 12, 8, cloth)
-  px(ctx, ox + 8, 12, 3, 2, skinDark) // sobekan
-  px(ctx, ox + 14, 14, 3, 2, skinDark)
+  // Badan compang-camping — miring (sway)
+  px(ctx, ox + 4 + sway, 10, 16, 8, OUTLINE)
+  px(ctx, ox + 6 + sway, 10, 12, 8, cloth)
+  px(ctx, ox + 8 + sway, 12, 3, 2, skinDark) // sobekan
+  px(ctx, ox + 14 + sway, 14, 3, 2, skinDark)
 
-  // Tangan terangkat ke depan
-  px(ctx, ox + 5, 9, 2, 6, skin)
-  px(ctx, ox + 17, 9, 2, 6, skin)
+  // Tangan terangkat ke depan — goyang pelan
+  px(ctx, ox + 5 + sway, 9, 2, 6, skin)
+  px(ctx, ox + 17 - sway, 9, 2, 6, skin)
 
-  // Kepala miring
-  px(ctx, ox + 6, 2, 12, 8, OUTLINE)
-  px(ctx, ox + 8, 2, 8, 7, skin)
+  // Kepala miring — ikut sway
+  px(ctx, ox + 6 + sway, 2, 12, 8, OUTLINE)
+  px(ctx, ox + 8 + sway, 2, 8, 7, skin)
 
   // Rambut kusut
-  px(ctx, ox + 6, 1, 12, 3, '#2f4a2f')
-  px(ctx, ox + 9, 0, 2, 1, '#2f4a2f')
-  px(ctx, ox + 13, 0, 2, 1, '#2f4a2f')
+  px(ctx, ox + 6 + sway, 1, 12, 3, '#2f4a2f')
+  px(ctx, ox + 9 + sway, 0, 2, 1, '#2f4a2f')
+  px(ctx, ox + 13 + sway, 0, 2, 1, '#2f4a2f')
 
   // Mata merah menyala
-  px(ctx, ox + 9, 5, 2, 2, '#e63946')
-  px(ctx, ox + 14, 5, 2, 2, '#e63946')
-  px(ctx, ox + 10, 5, 1, 1, '#ffb3b3')
+  px(ctx, ox + 9 + sway, 5, 2, 2, '#e63946')
+  px(ctx, ox + 14 + sway, 5, 2, 2, '#e63946')
+  px(ctx, ox + 10 + sway, 5, 1, 1, '#ffb3b3')
 
   // Luka di kepala
-  px(ctx, ox + 7, 6, 1, 2, '#7a2e2e')
+  px(ctx, ox + 7 + sway, 6, 1, 2, '#7a2e2e')
 }
 
 function drawBoss(ctx: CanvasRenderingContext2D) {
@@ -646,48 +661,55 @@ function drawBoss(ctx: CanvasRenderingContext2D) {
 }
 
 // Zombie runner — lari, rambut gondrong, baju olahraga robek
-function drawZombieRunner(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
+function drawZombieRunner(ctx: CanvasRenderingContext2D, ox: number, step: number) {
   const skin = '#a8c8a0'
   const skinDark = '#7fa877'
   const cloth = '#8e3b3b' // merah kusam
-  const legLift = step ? 2 : 0
+  // step: 0-3 gait lari — lift gede (kaki angkat tinggi), badan bounce
+  const s0 = step % 4
+  const liftL = s0 === 0 ? 3 : s0 === 2 ? 1 : 2
+  const liftR = s0 === 2 ? 3 : s0 === 0 ? 1 : 2
+  const offL = s0 === 0 ? -2 : s0 === 2 ? 2 : 0
+  const offR = s0 === 2 ? -2 : s0 === 0 ? 2 : 0
+  const bounce = s0 % 2 === 1 ? -1 : 0
+  const f = s0 === 0 ? 2 : s0 === 2 ? -2 : 0
 
   px(ctx, ox + 6, 22, 12, 2, 'rgba(0,0,0,0.25)')
 
   // Kaki lari — angkat tinggi (beda sama walker)
-  px(ctx, ox + 5, 16, 4, 7, OUTLINE)
-  px(ctx, ox + 15, 16, 4, 7, OUTLINE)
-  px(ctx, ox + 6, 16, 2, 7 - legLift, skinDark)
-  px(ctx, ox + 16, 16, 2, 7 + legLift, skinDark)
+  px(ctx, ox + 5 + offL, 16 + bounce, 4, 7, OUTLINE)
+  px(ctx, ox + 15 + offR, 16 + bounce, 4, 7, OUTLINE)
+  px(ctx, ox + 6 + offL, 16 + bounce, 2, 7 - liftL, skinDark)
+  px(ctx, ox + 16 + offR, 16 + bounce, 2, 7 - liftR, skinDark)
 
-  // Badan condong ke depan
-  px(ctx, ox + 3, 9, 18, 9, OUTLINE)
-  px(ctx, ox + 4, 10, 16, 7, cloth)
+  // Badan condong ke depan — bounce pas passing
+  px(ctx, ox + 3, 9 + bounce, 18, 9, OUTLINE)
+  px(ctx, ox + 4, 10 + bounce, 16, 7, cloth)
   // Garis tengah baju
-  px(ctx, ox + 10, 10, 2, 7, 'rgba(0,0,0,0.3)')
+  px(ctx, ox + 10, 10 + bounce, 2, 7, 'rgba(0,0,0,0.3)')
   // Sobekan
-  px(ctx, ox + 6, 12, 3, 2, skinDark)
+  px(ctx, ox + 6, 12 + bounce, 3, 2, skinDark)
 
-  // Tangan ayun (satu ke depan, satu ke belakang)
-  px(ctx, ox + 2, 9, 2, 7, skin)
-  px(ctx, ox + 20, 8, 2, 6, skin)
+  // Tangan ayun — satu ke depan, satu ke belakang (berlawanan kaki)
+  px(ctx, ox + 2 + f, 9 + bounce, 2, 7, skin)
+  px(ctx, ox + 20 - f, 8 + bounce, 2, 6, skin)
 
-  // Kepala
-  px(ctx, ox + 6, 1, 12, 9, OUTLINE)
-  px(ctx, ox + 8, 2, 8, 7, skin)
+  // Kepala — bounce
+  px(ctx, ox + 6, 1 + bounce, 12, 9, OUTLINE)
+  px(ctx, ox + 8, 2 + bounce, 8, 7, skin)
 
   // Rambut gondrong kusut
-  px(ctx, ox + 6, 0, 12, 4, '#3a2a1a')
-  px(ctx, ox + 5, 2, 2, 5, '#3a2a1a')
-  px(ctx, ox + 5, 5, 1, 3, '#3a2a1a')
+  px(ctx, ox + 6, 0 + bounce, 12, 4, '#3a2a1a')
+  px(ctx, ox + 5, 2 + bounce, 2, 5, '#3a2a1a')
+  px(ctx, ox + 5, 5 + bounce, 1, 3, '#3a2a1a')
 
   // Mata merah
-  px(ctx, ox + 9, 5, 2, 2, '#ff2d2d')
-  px(ctx, ox + 14, 5, 2, 2, '#ff2d2d')
-  px(ctx, ox + 10, 5, 1, 1, '#ffb3b3')
+  px(ctx, ox + 9, 5 + bounce, 2, 2, '#ff2d2d')
+  px(ctx, ox + 14, 5 + bounce, 2, 2, '#ff2d2d')
+  px(ctx, ox + 10, 5 + bounce, 1, 1, '#ffb3b3')
 
   // Luka kepala
-  px(ctx, ox + 16, 3, 1, 2, '#7a2e2e')
+  px(ctx, ox + 16, 3 + bounce, 1, 2, '#7a2e2e')
 }
 
 // Zombie brute — 32x32, badan besar, perban, bekas luka

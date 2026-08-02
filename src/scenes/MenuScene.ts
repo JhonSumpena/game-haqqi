@@ -2,6 +2,7 @@ import Phaser from 'phaser'
 import { MusicManager } from '../audio'
 import { loadSave, saveGame, clearSave, HEROES, JOBS, HERO_DEFAULT_JOBS } from '../config'
 import type { SaveData } from '../config'
+import { version as GAME_VERSION } from '../../package.json'
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
@@ -12,6 +13,9 @@ export class MenuScene extends Phaser.Scene {
     const { width, height } = this.scale
     // Reset registry biar ga nyangkut chapter dari run sebelumnya
     this.registry.set('chapter', 0)
+    // Sembunyiin tombol stat mobile (📊) — dia cuma buat GameScene, di menu nimpa tombol kredit
+    const attackBtn = document.getElementById('attack-btn')
+    if (attackBtn) attackBtn.style.display = 'none'
 
     // Font size relatif layar — anti overflow di portrait sempit (HP)
     const fs = (w: number, h: number) => Math.round(Math.min(width * w, height * h))
@@ -83,7 +87,8 @@ export class MenuScene extends Phaser.Scene {
     }
 
     // Tombol — rounded rect semi-transparan (glass), border halus, hover scale
-    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number) => {
+    // desc opsional: teks kecil di bawah tombol (deskripsi mode)
+    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number, desc?: string) => {
       const btnSize = fitFont(text, fs(0.075, 0.038), 'Pixelify Sans', maxW)
       const padX = 30
       const padY = 12
@@ -95,7 +100,9 @@ export class MenuScene extends Phaser.Scene {
         })
         .setOrigin(0.5)
       t.setPosition(width / 2, y)
-      const box = this.add.graphics().setDepth(21)
+      // Depth 15 → tombol lobby di bawah overlay picker (20) & kredit (30),
+      // biar ga nangkring di atas overlay (bug: tombol start keliatan dobel)
+      const box = this.add.graphics().setDepth(15)
       const drawBox = () => {
         const w = t.width + padX * 2
         const h = t.height + padY * 2
@@ -113,7 +120,22 @@ export class MenuScene extends Phaser.Scene {
         t.setScale(0.96)
         this.time.delayedCall(80, () => t.setScale(1))
       })
-      return { t, box, drawBox }
+      // Desc — 1 baris pendek di bawah tombol, stroke biar kebaca
+      let descT: Phaser.GameObjects.Text | null = null
+      if (desc) {
+        descT = this.add
+          .text(width / 2, y + t.height / 2 + padY + 8, desc, {
+            fontFamily: '"Pixelify Sans", sans-serif',
+            fontSize: `${Math.max(10, fs(0.032, 0.017))}px`,
+            color: '#d8d8e8',
+            align: 'center',
+            stroke: '#000000',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5)
+          .setDepth(2)
+      }
+      return { t, box, drawBox, descT }
     }
 
     const showAdventurePicker = () => {
@@ -354,29 +376,35 @@ export class MenuScene extends Phaser.Scene {
     }
 
     if (save) {
-      // Ada save → 2 tombol: lanjut dari bab tersimpan, atau mulai baru dari awal
-      const cont = makeBtn(`▶ LANJUT (Bab ${save.chapter + 1})`, height * 0.6, width * 0.82, 0x2ecc71, 0x9dffc8)
+      // Ada save → 2 tombol story: lanjut dari bab tersimpan, atau mulai baru
+      const cont = makeBtn('📖 MODE STORY — LANJUT', height * 0.46, width * 0.82, 0x2ecc71, 0x9dffc8,
+        `Lanjut Bab ${save.chapter + 1} • cerita 8 bab`)
       cont.t.on('pointerdown', () => startStory(save.chapter))
 
-      const fresh = makeBtn('↺ MULAI BARU', height * 0.72, width * 0.82, 0xe74c3c, 0xff9a9a)
+      const fresh = makeBtn('↺ MODE STORY — MULAI BARU', height * 0.6, width * 0.82, 0x27ae60, 0x9dffc8,
+        'Mulai Bab 1 • reset semua progres')
       fresh.t.on('pointerdown', () => {
         clearSave()
         startStory(0)
       })
 
-      // Adventure mode — kalo tutorial selesai (chapter >= 8) atau mode uda adventure
-      if (save.mode === 'adventure' || save.chapter >= 8) {
-        const adv = makeBtn('🗺 ADVENTURE MODE', height * 0.84, width * 0.82, 0x8e44ad, 0xd9a0ff)
-        adv.t.on('pointerdown', () => showAdventurePicker())
-      }
+      // Adventure — SELALU tersedia di lobby (ga perlu selesai story dulu)
+      const adv = makeBtn('🗺 MODE ADVENTURE', height * 0.76, width * 0.82, 0x8e44ad, 0xd9a0ff,
+        'Endless — floor makin dalam makin susah')
+      adv.t.on('pointerdown', () => showAdventurePicker())
     } else {
-      const start = makeBtn('▶ MULAI PETUALANGAN', height * 0.62, width * 0.82, 0xffd93d, 0xfff3b0)
+      const start = makeBtn('📖 MODE STORY', height * 0.5, width * 0.82, 0xffd93d, 0xfff3b0,
+        'Cerita 8 bab — buka party & senjata')
       start.t.on('pointerdown', () => startStory(0))
+
+      const adv = makeBtn('🗺 MODE ADVENTURE', height * 0.72, width * 0.82, 0x8e44ad, 0xd9a0ff,
+        'Endless — floor makin dalam makin susah')
+      adv.t.on('pointerdown', () => showAdventurePicker())
     }
 
     // Versi
     this.add
-      .text(width / 2, height * 0.97, 'v0.3 — Lobby Baru + Portrait Karakter', {
+      .text(width / 2, height * 0.97, `v${GAME_VERSION}-Beta-Haqi`, {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.036, 0.019)}px`,
         color: '#c8c8dc',
@@ -450,9 +478,7 @@ export class MenuScene extends Phaser.Scene {
       })
     }
 
-    const creditBtn = makeBtn('ℹ KREDIT', height * 0.955, width * 0.34, 0x2c3e50, 0x8fa3b8)
-    creditBtn.t.setPosition(width * 0.84, height * 0.955)
-    creditBtn.drawBox() // box graphics ikut pindah (bug: kotak abu nyangkut di tengah)
+    const creditBtn = makeBtn('ℹ KREDIT', height * 0.88, width * 0.3, 0x2c3e50, 0x8fa3b8)
     creditBtn.box.setDepth(21)
     creditBtn.t.setDepth(22)
     creditBtn.t.on('pointerdown', () => showCredits())

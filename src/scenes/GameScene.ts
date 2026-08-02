@@ -7,7 +7,7 @@ import type { MusicTheme } from '../audio'
 import { spawnItems, dropCoins, spawnChests } from '../items'
 import { generateAdventureMap } from '../maps/adventure_gen'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
-import { SHOP_ITEMS, buyItem, isOwned, canAfford } from '../shop'
+import { SHOP_ITEMS, buyItem, isOwned, canAfford, getShopItems } from '../shop'
 import { levelFromXp, xpForLevel, statBonus } from '../progression'
 
 interface ZombieObj extends Phaser.Physics.Arcade.Sprite {
@@ -45,6 +45,9 @@ interface ZombieType {
   xp: number // XP kasih pas mati
   gold: [number, number] // range gold drop
   alpha?: number // hantu transparan
+  atkType?: 'melee' | 'ranged' // ranged = tembak dari jauh (default melee)
+  atkRange?: number // jarak tembak (px)
+  atkCd?: number // cooldown tembak (ms)
 }
 
 const ZOMBIE_TYPES: ZombieType[] = [
@@ -141,6 +144,9 @@ const ZOMBIE_TYPES: ZombieType[] = [
     xp: 25,
     gold: [3, 6],
     alpha: 0.85,
+    atkType: 'ranged',
+    atkRange: 180,
+    atkCd: 950,
   },
   {
     key: 'ghost_buto_ijo',
@@ -172,6 +178,9 @@ const ZOMBIE_TYPES: ZombieType[] = [
     xp: 30,
     gold: [4, 7],
     alpha: 0.85,
+    atkType: 'ranged',
+    atkRange: 160,
+    atkCd: 850,
   },
   {
     key: 'ghost_drakula',
@@ -228,7 +237,8 @@ export class GameScene extends Phaser.Scene {
   private items: Phaser.GameObjects.Image[] = []
   private chests: Phaser.GameObjects.Image[] = []
   private currentMusic: MusicTheme | null = null
-  private _animTimer = 0
+  private _animDist = 0 // jarak tempuh — animasi walk by distance (anti sliding)
+  private _hudHpDisplay = 1 // HP display — lerp halus ke actual (smooth drain)
   private onAttackBtnDown: (() => void) | null = null
   private onAttackBtnUp: (() => void) | null = null
   // Scale factor UI: internal/CSS height → joystick konsisten ~55px CSS di semua device
@@ -440,7 +450,9 @@ export class GameScene extends Phaser.Scene {
     // Minimap ala Pocket Rogues — pojok kanan atas (setelah map jadi)
     this.createMinimap()
 
-    this.cameras.main.startFollow(this.player, true, 0.12, 0.12)
+    this.cameras.main.startFollow(this.player, true, 0.1, 0.1)
+    // Deadzone — kamera ga goyang pas gerak kecil, ikut mulus kalo keluar zona
+    this.cameras.main.setDeadzone(90, 70)
     this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight)
     // PENTING: bounds physics world = ukuran map penuh (default cuma 960x540 → player stuck di spawn)
     this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight)
@@ -947,23 +959,24 @@ export class GameScene extends Phaser.Scene {
     const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
     spr.maxHp = maxHp
     spr.hp = maxHp
-    // STR → damage: base weapon damage + STR + level bonus
-    spr.damage = heroDef.damage + job.baseStr + s.str + levelBonus.damage
+    // STR → damage: base weapon damage + STR + level bonus, dikali job.dmgMult (fighter keras, archer ringan)
+    spr.damage = Math.round((heroDef.damage + job.baseStr + s.str + levelBonus.damage) * job.dmgMult)
     // AGI → speed + attack speed (attack cooldown makin kecil)
     const moveSpeed = heroDef.speed + job.baseAgi * 3 + s.agi * 2
     spr.setData('moveSpeed', moveSpeed)
-    // Attack speed: base 700ms, AGI ngurangin 25ms per point (min 250ms)
-    const attackCd = Math.max(250, 700 - (job.baseAgi + s.agi) * 25)
+    // Attack speed: base 700ms, AGI ngurangin 25ms per point, dikali job.atkSpeed (archer 1.35x cepet)
+    const attackCd = Math.max(250, Math.round((700 - (job.baseAgi + s.agi) * 25) / job.atkSpeed))
     spr.setData('attackCd', attackCd)
     spr.setData('attackTimer', 0)
-    // LUCK → crit chance (base 5% + LUCK*2%) + gold bonus
-    const critChance = Math.min(50, 5 + (job.baseLuck + s.luck) * 2)
+    // LUCK → crit chance (base job.critBase + LUCK*2%) + gold bonus
+    const critChance = Math.min(50, job.critBase + (job.baseLuck + s.luck) * 2)
     spr.setData('critChance', critChance)
     spr.setData('luckGold', job.baseLuck + s.luck)
     spr.setData('attackType', job.attackType)
     // Ranged attack: panah terbang, damage 80% melee tapi range jauh
     spr.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
     spr.setData('attackDamage', spr.damage)
+    spr.setData('aoe', job.aoe)
 
     return spr
   }
@@ -1084,13 +1097,16 @@ export class GameScene extends Phaser.Scene {
     `
     const gold = this.gold
     const save = this.buildSave()
-    const rows = SHOP_ITEMS.map((it) => {
+    // Shop AI — item ikut level hero: filter minLevel + harga food scaled
+    const items = getShopItems(this.level)
+    const rows = items.map((it) => {
       const owned = isOwned(it, save)
       const afford = canAfford(it, gold)
       const disabled = owned || !afford
+      const lockTag = !owned && (it.minLevel ?? 0) > this.level ? `<small style="color:#ffd93d">Lv.${it.minLevel}+</small>` : ''
       return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
         <span class="shop-emoji">${it.emoji}</span>
-        <span class="shop-info"><b>${it.name}</b><br/><small>${it.desc}</small></span>
+        <span class="shop-info"><b>${it.name}</b> ${lockTag}<br/><small>${it.desc}</small></span>
         <span class="shop-price">${owned ? '✔ DIMILIKI' : `💰 ${it.price}`}</span>
       </div>`
     }).join('')
@@ -1107,7 +1123,7 @@ export class GameScene extends Phaser.Scene {
     panel.querySelectorAll('.shop-row').forEach((row) => {
       row.addEventListener('click', () => {
         const id = row.getAttribute('data-id')!
-        const item = SHOP_ITEMS.find((i) => i.id === id)
+        const item = items.find((i) => i.id === id)
         if (!item) return
         const res = buyItem(item, this.buildSave())
         if (!res.ok) {
@@ -1239,14 +1255,15 @@ export class GameScene extends Phaser.Scene {
       const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
       h.maxHp = maxHp
       h.hp = Math.min(h.hp, maxHp)
-      h.damage = heroDef.damage + job.baseStr + s.str + levelBonus.damage
+      h.damage = Math.round((heroDef.damage + job.baseStr + s.str + levelBonus.damage) * job.dmgMult)
       h.setData('moveSpeed', heroDef.speed + job.baseAgi * 3 + s.agi * 2)
-      h.setData('attackCd', Math.max(250, 700 - (job.baseAgi + s.agi) * 25))
-      h.setData('critChance', Math.min(50, 5 + (job.baseLuck + s.luck) * 2))
+      h.setData('attackCd', Math.max(250, Math.round((700 - (job.baseAgi + s.agi) * 25) / job.atkSpeed)))
+      h.setData('critChance', Math.min(50, job.critBase + (job.baseLuck + s.luck) * 2))
       h.setData('luckGold', job.baseLuck + s.luck)
       h.setData('attackType', job.attackType)
       h.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
       h.setData('attackDamage', h.damage)
+      h.setData('aoe', job.aoe)
     })
     this.updateHpUI()
   }
@@ -1264,8 +1281,10 @@ export class GameScene extends Phaser.Scene {
       this.cosmeticId = item.value
       this.applyCosmeticToHeroes()
     } else if (item.type === 'food') {
-      const heal = parseInt(item.value, 10) || 0
+      // Heal % maxHp — relevan di semua level (bukan flat +3)
+      const healPct = item.healPct ?? 0
       this.heroes.forEach((h) => {
+        const heal = Math.max(1, Math.round((h.maxHp * healPct) / 100))
         h.hp = Math.min(h.maxHp, h.hp + heal)
       })
       this.updateHpUI()
@@ -1362,22 +1381,40 @@ export class GameScene extends Phaser.Scene {
   }
 
   // Teks melayang — buat loot/xp feedback singkat
-  private showFloatingText(x: number, y: number, text: string, color: string) {
+  // Floating damage text — scale punch elastis (0.6 → 1.15 → 1), crit lebih besar + kuning
+  private showFloatingText(x: number, y: number, text: string, color: string, crit = false) {
+    const size = Math.max(12, this.fs(0.035, 0.018)) * (crit ? 1.5 : 1)
     const t = this.add
       .text(x, y, text, {
         fontFamily: '"Pixelify Sans", sans-serif',
-        fontSize: `${Math.max(12, this.fs(0.035, 0.018))}px`,
-        color,
+        fontSize: `${size}px`,
+        color: crit ? '#ffd93d' : color,
         stroke: '#000000',
         strokeThickness: 3,
       })
       .setOrigin(0.5)
       .setDepth(70)
+    // Scale punch — pop elastis
+    t.setScale(0.6)
+    this.tweens.add({
+      targets: t,
+      scale: 1.15,
+      duration: 90,
+      ease: 'Quad.easeOut',
+    })
+    this.tweens.add({
+      targets: t,
+      scale: 1,
+      delay: 90,
+      duration: 120,
+      ease: 'Quad.easeInOut',
+    })
     this.tweens.add({
       targets: t,
       y: t.y - 34,
       alpha: 0,
-      duration: 900,
+      delay: 120,
+      duration: 780,
       ease: 'Quad.easeOut',
       onComplete: () => t.destroy(),
     })
@@ -1489,8 +1526,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   // Gambar ulang HP bar utama (warna berubah: hijau → kuning → merah)
+  // Pakai _hudHpDisplay — nilai lerp, jadi bar drain halus ga lompat
   private updateHudHp() {
-    const pct = Phaser.Math.Clamp(this.player.hp / this.player.maxHp, 0, 1)
+    const actual = Phaser.Math.Clamp(this.player.hp / this.player.maxHp, 0, 1)
+    // Lerp display → actual (cepet kena damage, pelan pas regen — natural)
+    this._hudHpDisplay += (actual - this._hudHpDisplay) * 0.15
+    if (Math.abs(actual - this._hudHpDisplay) < 0.005) this._hudHpDisplay = actual
+    const pct = this._hudHpDisplay
     this.hudHpBar.clear()
     const { x, y, w, h } = this.hudBar
     const color = pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c
@@ -1526,6 +1568,8 @@ export class GameScene extends Phaser.Scene {
     this.joystickKnob.setStrokeStyle(2, 0x0f0f1a, 0.6)
     this.joystickBase.setAlpha(0.7)
     this.joystickKnob.setAlpha(0.7)
+    const baseScale = this.joystickBase.scale
+    const knobScale = this.joystickKnob.scale
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       // Floating joystick: area kiri 50% layar (portrait sempit) → joystick pindah ke titik sentuh
@@ -1534,6 +1578,9 @@ export class GameScene extends Phaser.Scene {
         this.joystickPointerId = pointer.id
         this.joystickBase.setPosition(pointer.x, pointer.y).setAlpha(1)
         this.joystickKnob.setPosition(pointer.x, pointer.y).setAlpha(1)
+        // Glow — aktif kelihatan hidup
+        this.tweens.add({ targets: this.joystickBase, scale: baseScale * 1.12, duration: 120, ease: 'Quad.easeOut' })
+        this.tweens.add({ targets: this.joystickKnob, scale: knobScale * 1.12, duration: 120, ease: 'Quad.easeOut' })
       }
     })
 
@@ -1547,8 +1594,15 @@ export class GameScene extends Phaser.Scene {
       const nx = len > 0 ? (dx / len) * clamped : 0
       const ny = len > 0 ? (dy / len) * clamped : 0
       this.joystickKnob.setPosition(this.joystickBase.x + nx, this.joystickBase.y + ny)
-      this.moveVec.x = nx / max
-      this.moveVec.y = ny / max
+      // Deadzone 10% — tengah = 0, ga drift
+      const dead = max * 0.1
+      if (len < dead) {
+        this.moveVec.x = 0
+        this.moveVec.y = 0
+      } else {
+        this.moveVec.x = nx / max
+        this.moveVec.y = ny / max
+      }
       this.targetMoveVec.x = this.moveVec.x
       this.targetMoveVec.y = this.moveVec.y
     })
@@ -1561,9 +1615,9 @@ export class GameScene extends Phaser.Scene {
       this.moveVec.y = 0
       this.targetMoveVec.x = 0
       this.targetMoveVec.y = 0
-      // Reset ke home (kiri-bawah), redup lagi
-      this.joystickBase.setPosition(homeX, homeY).setAlpha(0.5)
-      this.joystickKnob.setPosition(homeX, homeY).setAlpha(0.5)
+      // Reset ke home (kiri-bawah) — knob tween pulang halus, redup lagi
+      this.tweens.add({ targets: this.joystickKnob, x: homeX, y: homeY, alpha: 0.5, scale: knobScale, duration: 120, ease: 'Quad.easeOut' })
+      this.tweens.add({ targets: this.joystickBase, x: homeX, y: homeY, alpha: 0.5, scale: baseScale, duration: 120, ease: 'Quad.easeOut' })
     })
   }
 
@@ -1586,7 +1640,7 @@ export class GameScene extends Phaser.Scene {
     // Adventure mode: difficulty scaling per floor — makin dalam makin susah.
     // floor 1 ≈ bab 8, tiap floor naik ~1 bab.
     const effChapter = this.mode === 'adventure' ? Math.min(10, 7 + this.floor) : chapter
-    const count = this.mode === 'adventure' ? Math.min(30, 8 + this.floor * 2) : 4 + chapter * 2
+    const count = this.mode === 'adventure' ? Math.min(90, 20 + this.floor * 6) : 8 + chapter * 4
     const bossAt = 7
     const adventureBoss = this.mode === 'adventure' && this.floor > 0 && this.floor % ADVENTURE_BOSS_EVERY === 0
 
@@ -1621,24 +1675,31 @@ export class GameScene extends Phaser.Scene {
       const z = this.physics.add.sprite(x, y, type.key) as ZombieObj
       z.setScale(type.scale)
       z.setData('baseScale', type.scale)
+      z.setData('animPhase', Math.random())
       z.setCollideWorldBounds(true)
       // Body kecil → zombie ga ngeblok koridor, player bisa lewat
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(type.bodySize, type.bodySize)
-      // HP naik per bab — ga sekali pukul mati
-      const hpBonus = type.key === 'zombie_brute' ? effChapter : Math.floor(effChapter / 2)
-      z.hp = type.hp + hpBonus
+      // HP naik per bab — ga sekali pukul mati (adventure: +50% lagi biar menantang)
+      const hpBonus = type.key === 'zombie_brute' ? effChapter * 2 : Math.floor(effChapter * 1.5)
+      z.hp = type.hp + hpBonus + (this.mode === 'adventure' ? Math.floor(effChapter / 2) : 0)
       z.maxHp = z.hp
       z.speed = Phaser.Math.Between(type.speed[0], type.speed[1])
-      z.damage = type.damage
+      // Damage scaling agresif — makin dalam makin sakit (+1 per bab, bukan cuma HP)
+      z.damage = type.damage + Math.floor(effChapter * 1.0)
       z.xp = type.xp
       z.gold = Phaser.Math.Between(type.gold[0], type.gold[1])
-      // Adventure: floor naikin stat semua musuh — HP +10%/floor, speed +4%, damage +1 tiap 3 floor
+      // Ranged enemy data (Kunti/Kuyang) — tembak dari jauh
+      z.setData('atkType', type.atkType ?? 'melee')
+      z.setData('atkRange', type.atkRange ?? 0)
+      z.setData('atkCd', type.atkCd ?? 0)
+      z.setData('atkTimer', 0)
+      // Adventure: floor naikin stat semua musuh — HP +10%/floor, speed +4%, damage +1 tiap 2 floor
       if (this.mode === 'adventure' && this.floor > 1) {
         const scale = 1 + (this.floor - 1) * 0.1
         z.hp = Math.round(z.hp * scale)
         z.maxHp = z.hp
         z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
-        z.damage += Math.floor((this.floor - 1) / 3)
+        z.damage += Math.floor((this.floor - 1) / 2)
         z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
         z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
       }
@@ -1670,7 +1731,20 @@ export class GameScene extends Phaser.Scene {
     }
 
     for (let i = 0; i < count; i++) {
-      this.zombies.push(spawnOne())
+      const z = spawnOne()
+      this.zombies.push(z)
+      // Swarm: 45% chance spawn rombongan 4-7 musuh kecil di sekitar — efek rombongan lebah
+      if (Math.random() < 0.45 && this.mode === 'adventure') {
+        const swarmSize = Phaser.Math.Between(4, 7)
+        for (let s = 0; s < swarmSize; s++) {
+          const zz = spawnOne()
+          zz.x = z.x + Phaser.Math.Between(-70, 70)
+          zz.y = z.y + Phaser.Math.Between(-70, 70)
+          zz.hp = Math.max(1, Math.floor(z.hp / 2))
+          zz.maxHp = zz.hp
+          this.zombies.push(zz)
+        }
+      }
     }
 
     if (chapter === bossAt || adventureBoss) {
@@ -1749,13 +1823,23 @@ export class GameScene extends Phaser.Scene {
       h.setData('attackTimer', now + atkCd)
       const atkType = h.getData('attackType') as string
       const dmg = (h.getData('attackDamage') as number) ?? h.damage
+      const aoe = (h.getData('aoe') as number) ?? 1
       const crit = Math.random() * 100 < ((h.getData('critChance') as number) ?? 5)
       const finalDmg = crit ? dmg * 2 : dmg
 
       if (atkType === 'ranged') {
         this.fireArrow(h, nearest, finalDmg)
+      } else if (aoe > 1) {
+        // Assassin cleave — target utama + musuh terdekat lain dalam radius 80px dari target
+        const targets: ZombieObj[] = [nearest]
+        for (const z of this.zombies) {
+          if (z === nearest || !z.active) continue
+          const dz = Phaser.Math.Distance.Between(nearest.x, nearest.y, z.x, z.y)
+          if (dz <= 80 && targets.length < aoe) targets.push(z)
+        }
+        this.meleeStrike(h, targets, finalDmg, crit)
       } else {
-        this.meleeStrike(h, nearest, finalDmg, crit)
+        this.meleeStrike(h, [nearest], finalDmg, crit)
       }
     }
   }
@@ -1776,22 +1860,25 @@ export class GameScene extends Phaser.Scene {
         this.applyDamage(target, dmg)
         // Crit warna beda
         if (dmg > (h.getData('attackDamage') as number)) {
-          this.showFloatingText(target.x, target.y - 20, 'CRIT!', '#ff6b6b')
+          this.showFloatingText(target.x, target.y - 20, 'CRIT!', '#ff6b6b', true)
         }
       },
     })
   }
 
-  // Slash melee — wedge sweep di arah target
-  private meleeStrike(h: HeroObj, target: ZombieObj, dmg: number, crit: boolean) {
-    const ang = Phaser.Math.Angle.Between(h.x, h.y, target.x, target.y)
+  // Slash melee — wedge sweep di arah target. Multi-target untuk cleave (assassin)
+  private meleeStrike(h: HeroObj, targets: ZombieObj[], dmg: number, crit: boolean) {
+    const primary = targets[0]
+    if (!primary || !primary.active) return
+    const ang = Phaser.Math.Angle.Between(h.x, h.y, primary.x, primary.y)
     const attackX = h.x + Math.cos(ang) * 20
     const attackY = h.y + Math.sin(ang) * 20
     const slash = this.add.graphics().setDepth(8)
-    const sweep = { a0: ang - 0.8, a1: ang + 0.8, rad: 26 }
+    const wide = targets.length > 1
+    const sweep = { a0: ang - (wide ? 1.1 : 0.8), a1: ang + (wide ? 1.1 : 0.8), rad: wide ? 40 : 26 }
     const draw = () => {
       slash.clear()
-      slash.fillStyle(0xffe66d, 0.55)
+      slash.fillStyle(0xffe66d, wide ? 0.45 : 0.55)
       slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.fillPath()
       slash.lineStyle(2, 0xffffff, 0.5)
@@ -1799,22 +1886,36 @@ export class GameScene extends Phaser.Scene {
       slash.strokePath()
     }
     draw()
+    // Lunge — hero dorong 5px ke arah target, balik halus (impact kerasa)
+    const lungeFromX = h.x
+    const lungeFromY = h.y
+    this.tweens.add({
+      targets: h,
+      x: h.x + Math.cos(ang) * 5,
+      y: h.y + Math.sin(ang) * 5,
+      duration: 80,
+      ease: 'Quad.easeOut',
+      yoyo: true,
+      onComplete: () => h.setPosition(lungeFromX, lungeFromY),
+    })
     this.tweens.add({
       targets: sweep,
-      a0: ang + 0.8,
-      a1: ang + 2.4,
-      rad: 34,
+      a0: ang + (wide ? 1.1 : 0.8),
+      a1: ang + (wide ? 2.8 : 2.4),
+      rad: wide ? 48 : 34,
       duration: 120,
       ease: 'Quad.easeOut',
       onUpdate: draw,
       onComplete: () => slash.destroy(),
     })
     this.time.delayedCall(60, () => {
-      if (!target.active) return
-      const d = Phaser.Math.Distance.Between(attackX, attackY, target.x, target.y)
-      if (d > 64) return
-      this.applyDamage(target, dmg)
-      if (crit) this.showFloatingText(target.x, target.y - 20, 'CRIT!', '#ff6b6b')
+      targets.forEach((t) => {
+        if (!t.active) return
+        const d = Phaser.Math.Distance.Between(attackX, attackY, t.x, t.y)
+        if (d > 64) return
+        this.applyDamage(t, dmg)
+        if (crit) this.showFloatingText(t.x, t.y - 20, 'CRIT!', '#ff6b6b', true)
+      })
     })
   }
 
@@ -1881,16 +1982,83 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Damage ke hero — armor reduction (min 1) + invuln flash + shake + zoom punch
+  private damageHero(h: HeroObj, raw: number) {
+    if (h.getData('invuln')) return
+    const armor = ARMORS.find((a) => a.id === this.armorId)
+    const reduction = armor?.reduction ?? 0
+    const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
+    h.hp -= dmg
+    h.setData('invuln', true)
+    h.setAlpha(0.5)
+    h.setTint(0xffffff)
+    this.time.delayedCall(800, () => {
+      h.setData('invuln', false)
+      h.setAlpha(1)
+      h.clearTint()
+    })
+    this.cameras.main.shake(100, 0.006)
+    // Zoom punch — impact kerasa, balik halus
+    this.cameras.main.setZoom(1.03)
+    this.tweens.add({
+      targets: this.cameras.main,
+      zoom: 1,
+      duration: 160,
+      ease: 'Quad.easeOut',
+    })
+    this.sound.play('hit', { volume: 0.6 })
+    if (h.hp <= 0) h.hp = 0
+  }
+
+  // Projectile musuh ranged (Kunti/Kuyang) — bolt melayang ke arah hero
+  private fireEnemyBolt(z: ZombieObj, target: HeroObj, dmg: number) {
+    const bolt = this.add.circle(z.x, z.y, 5, 0xffffff, 0.95).setDepth(6)
+    bolt.setStrokeStyle(2, 0x000000, 0.6)
+    // Lambat + mengarah ke hero saat ditembak — gampang dihindari (sidestep), tapi tetep ancaman
+    const speed = 150
+    const dist = Phaser.Math.Distance.Between(z.x, z.y, target.x, target.y)
+    const dur = Math.max(200, (dist / speed) * 1000)
+    // Snapshot posisi target saat nembak — jangan baca ulang target.x di onComplete
+    // (target = objek hero yang bergerak, bakal selalu jarak 0 dari dirinya sendiri = selalu kena)
+    const tx = target.x
+    const ty = target.y
+    this.tweens.add({
+      targets: bolt,
+      x: tx,
+      y: ty,
+      duration: dur,
+      ease: 'Linear',
+      onComplete: () => {
+        bolt.destroy()
+        // Bolt kena kalo hero masih dekat titik ledak (snapshot posisi nembak)
+        const near = this.heroes.find(
+          (h) => h.active && Phaser.Math.Distance.Between(tx, ty, h.x, h.y) < DISPLAY_TILE * 0.7
+        )
+        if (near) this.damageHero(near, dmg)
+        // Ledakan kecil di titik ledak
+        const boom = this.add.circle(tx, ty, 10, 0xffffff, 0.7).setDepth(6)
+        this.tweens.add({
+          targets: boom,
+          scale: 1.8,
+          alpha: 0,
+          duration: 180,
+          onComplete: () => boom.destroy(),
+        })
+      },
+    })
+  }
+
   private updateHeroes() {
-    // Smooth: lerp moveVec → targetMoveVec (akselerasi natural, anti jitter)
-    // Kalau target 0 (joystick dilepas) → stop instan, jangan meluncur
-    if (this.targetMoveVec.x === 0 && this.targetMoveVec.y === 0) {
-      this.moveVec.x = 0
-      this.moveVec.y = 0
-    } else {
-      this.moveVec.x += (this.targetMoveVec.x - this.moveVec.x) * 0.16
-      this.moveVec.y += (this.targetMoveVec.y - this.moveVec.y) * 0.16
-    }
+    // Momentum: lerp moveVec → targetMoveVec. Akselerasi & deselerasi beda —
+    // mulai jalan pelan makin cepet, stop ada slide halus dikit (natural, ga kaku)
+    const accel = 0.22
+    const decel = 0.18
+    const ease = this.targetMoveVec.x === 0 && this.targetMoveVec.y === 0 ? decel : accel
+    this.moveVec.x += (this.targetMoveVec.x - this.moveVec.x) * ease
+    this.moveVec.y += (this.targetMoveVec.y - this.moveVec.y) * ease
+    // Stop total kalo udah mendekati 0 (anti meluncur keabadian)
+    if (Math.abs(this.moveVec.x) < 0.02) this.moveVec.x = 0
+    if (Math.abs(this.moveVec.y) < 0.02) this.moveVec.y = 0
     const speed = (this.player.getData('moveSpeed') as number) ?? 170
 
     // Keyboard input
@@ -1913,22 +2081,18 @@ export class GameScene extends Phaser.Scene {
       // Keyboard lagi dipencet
       this.targetMoveVec.x = kx
       this.targetMoveVec.y = ky
-      this.moveVec.x += (kx - this.moveVec.x) * 0.16
-      this.moveVec.y += (ky - this.moveVec.y) * 0.16
       this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
     } else if (this.joystickActive) {
       // Joystick lagi dipencet — moveVec uda di-set handler
       this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
     } else {
-      // Ga ada input → stop instan (fix: jalan terus sampe mentok)
+      // Ga ada input → momentum meluruh natural, stop halus
       this.targetMoveVec.x = 0
       this.targetMoveVec.y = 0
-      this.moveVec.x = 0
-      this.moveVec.y = 0
-      this.player.setVelocity(0, 0)
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
     }
 
-    // Arah sprite + walk cycle (2 frame per arah)
+    // Arah sprite + walk cycle (4 frame per arah, gait natural)
     const moving = Math.abs(this.player.body!.velocity.x) > 20 || Math.abs(this.player.body!.velocity.y) > 20
     if (moving) {
       if (Math.abs(this.player.body!.velocity.x) > Math.abs(this.player.body!.velocity.y)) {
@@ -1938,30 +2102,56 @@ export class GameScene extends Phaser.Scene {
       }
     }
     // Frame walk: 4 frame per arah + idle. Layout tiap arah 5 frame [idle][w0][w1][w2][w3]
-    // down=0, up=5, left=10, right=15. Ganti frame tiap 120ms (smooth cycle)
+    // down=0, up=5, left=10, right=15.
+    // Animasi by JARAK tempuh (bukan timer) — kaki sinkron posisi, ga sliding
     const frameBase: Record<string, number> = { down: 0, up: 5, left: 10, right: 15 }
-    this._animTimer = (this._animTimer ?? 0) + this.game.loop.delta
     const base = frameBase[this.player.lastDir] ?? 0
+    const curSpeed = Math.hypot(this.player.body!.velocity.x, this.player.body!.velocity.y)
+    // Step length ~1 tile (DISPLAY_TILE) per 4 frame — gait konsisten semua speed
+    const stepLen = DISPLAY_TILE
+    this._animDist = (this._animDist ?? 0) + curSpeed * (this.game.loop.delta / 1000)
     if (moving) {
-      const cycle = Math.floor(this._animTimer / 120) % 4
-      this.player.setFrame(base + 1 + cycle)
+      this.player.setFrame(base + 1 + (Math.floor(this._animDist / (stepLen / 4)) % 4))
+      this.player.setScale(DISPLAY_TILE / 24)
     } else {
-      // Idle bob: frame 0 idle, kadang ganti ke walk frame 0 (nafas dikit)
-      const bob = this._animTimer % 1400 < 120 ? 1 : 0
-      this.player.setFrame(base + bob)
+      // Idle: frame 0 — bob halus (napas hidup), ga kaku
+      this.player.setFrame(base)
+      const bobPhase = (this.time.now / 600) * Math.PI * 2
+      const bobScale = DISPLAY_TILE / 24
+      this.player.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
     }
 
-    // Party follow
+    // Party follow — animate juga (gait sama, fase geser biar ga kaku barengan)
     this.heroes.slice(1).forEach((h, i) => {
       const leader = this.heroes[i]
       const d = Phaser.Math.Distance.Between(h.x, h.y, leader.x, leader.y)
-      if (d > 60) {
+      const moving = d > 8
+      let vx = 0
+      let vy = 0
+      if (moving) {
         const angle = Phaser.Math.Angle.Between(h.x, h.y, leader.x, leader.y)
-        const vx = Math.cos(angle) * 140
-        const vy = Math.sin(angle) * 140
+        vx = Math.cos(angle) * 140
+        vy = Math.sin(angle) * 140
         h.setVelocity(vx, vy)
+        // Arah sprite follower — dari velocity
+        if (Math.abs(vx) > Math.abs(vy)) h.lastDir = vx > 0 ? 'right' : 'left'
+        else h.lastDir = vy > 0 ? 'down' : 'up'
       } else {
         h.setVelocity(0, 0)
+      }
+      // Frame walk follower — by jarak juga, fase digeser per index biar beda
+      const fBase = frameBase[h.lastDir] ?? 0
+      if (moving) {
+        const fDist = (h.getData('animDist') as number) ?? 0
+        h.setData('animDist', fDist + Math.hypot(vx, vy) * (this.game.loop.delta / 1000))
+        h.setFrame(fBase + 1 + (Math.floor(h.getData('animDist') / (stepLen / 4) + (i + 1) * 0.25)) % 4)
+        h.setScale(DISPLAY_TILE / 24)
+      } else {
+        // Idle bob follower — fase geser biar ga serempak sama leader
+        h.setFrame(fBase)
+        const bobPhase = (this.time.now / 600) * Math.PI * 2 + (i + 1) * 0.9
+        const bobScale = DISPLAY_TILE / 24
+        h.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
       }
     })
 
@@ -2039,7 +2229,20 @@ export class GameScene extends Phaser.Scene {
           Phaser.Math.Distance.Between(z.x, z.y, a.x, a.y) < Phaser.Math.Distance.Between(z.x, z.y, b.x, b.y) ? a : b
         )
         const d = Phaser.Math.Distance.Between(z.x, z.y, nearest.x, nearest.y)
-        if (d < 220) {
+        const zAtkType = z.getData('atkType') as string
+        if (zAtkType === 'ranged') {
+          // Ranged zombie — jaga jarak: deketin kalo jauh, mundur kalo kegencet, stop & tembak kalo pas
+          const range = (z.getData('atkRange') as number) ?? 160
+          if (d > range * 0.9) {
+            const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
+            z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
+          } else if (d < DISPLAY_TILE * 1.2) {
+            const angle = Phaser.Math.Angle.Between(nearest.x, nearest.y, z.x, z.y)
+            z.setVelocity(Math.cos(angle) * z.speed * 0.7, Math.sin(angle) * z.speed * 0.7)
+          } else {
+            z.setVelocity(0, 0)
+          }
+        } else if (d < 220) {
           const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
           z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
         } else {
@@ -2049,11 +2252,15 @@ export class GameScene extends Phaser.Scene {
       }
     })
 
-    // Zombie walk cycle — 4 frame smooth (ganti tiap 160ms, lambat kayak zombie)
-    const zCycle = Math.floor(this._animTimer / 160) % 4
+    // Zombie walk cycle — by jarak tempuh (anti sliding), tiap zombie fase acak (ga serempak)
     this.zombies.forEach((z) => {
       if (z.isBoss) return
-      z.setFrame(zCycle)
+      const zPhase = (z.getData('animPhase') as number) ?? 0
+      const zSpeed = Math.hypot(z.body!.velocity.x, z.body!.velocity.y)
+      const zDist = (z.getData('animDist') as number) ?? 0
+      z.setData('animDist', zDist + zSpeed * (this.game.loop.delta / 1000))
+      const frame = Math.floor(z.getData('animDist') / (DISPLAY_TILE / 4) + zPhase) % 4
+      z.setFrame(frame)
     })
 
     // Musik: zombie dekat → track zombie/boss, aman → track bab
@@ -2206,8 +2413,9 @@ export class GameScene extends Phaser.Scene {
       return true
     })
 
-    // Shop NPC — deket → buka panel; harus keluar radius dulu biar bisa buka lagi
-    if (this.shopNpc && this.shopNpc.active) {
+    // Shop NPC — deket → buka panel; harus keluar radius dulu biar bisa buka lagi.
+    // Ga muncul pas ada musuh dekat (anyZombieNear) — ngalangin pas diserang
+    if (this.shopNpc && this.shopNpc.active && !anyZombieNear) {
       const d = Phaser.Math.Distance.Between(this.shopNpc.x, this.shopNpc.y, this.player.x, this.player.y)
       const near = d < DISPLAY_TILE * 1.6
       if (near && !this.shopOpen && !this.shopNear && this.time.now > this.shopCooldown) {
@@ -2216,8 +2424,8 @@ export class GameScene extends Phaser.Scene {
       this.shopNear = near
     }
 
-    // Mang DODO — deket → buka panel ganti job
-    if (this.dodoNpc && this.dodoNpc.active && !this.shopOpen) {
+    // Mang DODO — deket → buka panel ganti job (juga ga muncul pas ada musuh)
+    if (this.dodoNpc && this.dodoNpc.active && !this.shopOpen && !anyZombieNear) {
       const d = Phaser.Math.Distance.Between(this.dodoNpc.x, this.dodoNpc.y, this.player.x, this.player.y)
       if (d < DISPLAY_TILE * 1.6 && !this.dodoNear) {
         this.openJobPanel()
@@ -2225,32 +2433,30 @@ export class GameScene extends Phaser.Scene {
       this.dodoNear = d < DISPLAY_TILE * 1.6
     }
 
-    // Overlap: zombie hit hero
+    // Overlap: zombie melee hit hero terdekat (ranged zombie ga nyerang dari deket — dia tembak dari jauh)
     this.zombies.forEach((z) => {
+      if (z.getData('atkType') === 'ranged') return
       this.heroes.forEach((h) => {
         const d = Phaser.Math.Distance.Between(z.x, z.y, h.x, h.y)
         if (d < DISPLAY_TILE * 0.8) {
-          if (!h.getData('invuln')) {
-            // Armor reduction — min 1 damage
-            const armor = ARMORS.find((a) => a.id === this.armorId)
-            const reduction = armor?.reduction ?? 0
-            const raw = z.damage
-            const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
-            h.hp -= dmg
-            h.setData('invuln', true)
-            h.setAlpha(0.5)
-            this.time.delayedCall(800, () => {
-              h.setData('invuln', false)
-              h.setAlpha(1)
-            })
-            this.cameras.main.shake(100, 0.006)
-            this.sound.play('hit', { volume: 0.6 })
-            if (h.hp <= 0) {
-              h.hp = 0
-            }
-          }
+          this.damageHero(h, z.damage)
         }
       })
+    })
+
+    // Ranged zombie — tembak projectile ke hero terdekat dalam jarak atkRange
+    this.zombies.forEach((z) => {
+      if (z.getData('atkType') !== 'ranged') return
+      const range = (z.getData('atkRange') as number) ?? 0
+      const cd = (z.getData('atkCd') as number) ?? 0
+      const nearest = this.heroes.reduce((a, b) =>
+        Phaser.Math.Distance.Between(z.x, z.y, a.x, a.y) < Phaser.Math.Distance.Between(z.x, z.y, b.x, b.y) ? a : b
+      )
+      const d = Phaser.Math.Distance.Between(z.x, z.y, nearest.x, nearest.y)
+      if (d <= range && this.time.now >= ((z.getData('atkTimer') as number) ?? 0)) {
+        z.setData('atkTimer', this.time.now + cd)
+        this.fireEnemyBolt(z, nearest, z.damage)
+      }
     })
 
     // Player mati?

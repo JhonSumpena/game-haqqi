@@ -103,6 +103,8 @@ body {
   overflow-y: auto;
   color: #fff;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+  animation: panel-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .shop-row {
@@ -176,6 +178,8 @@ body {
   color: #fff;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
   text-align: center;
+  animation: panel-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .stat-row {
@@ -244,4 +248,38 @@ body {
   background: #c0392b;
   transform: scale(0.98);
 }
+
+/* ===== Keyframes — panel masuk halus ===== */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Attack button glow pulse — hidup walau idle */
+#attack-btn {
+  animation: atk-glow 2.4s ease-in-out infinite;
+}
+
+@keyframes atk-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 4px rgba(10, 8, 16, 0.65),
+      0 6px 24px rgba(255, 60, 60, 0.35),
+      inset 0 -4px 8px rgba(0, 0, 0, 0.4);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(10, 8, 16, 0.65),
+      0 6px 34px rgba(255, 100, 100, 0.55),
+      inset 0 -4px 8px rgba(0, 0, 0, 0.4);
+  }
+}
+
 
