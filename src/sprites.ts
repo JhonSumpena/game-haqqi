@@ -4,6 +4,8 @@ import Phaser from 'phaser'
 // Frame 24x24, 2 frame per arah (walk cycle) + idle (pakai frame 0 tiap arah).
 // Haqi: kacamata bulat, rambut ikal, baju biru — sesuai cerita.
 export function generateCharacterAtlases(scene: Phaser.Scene) {
+  // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
+  if (scene.textures.exists('hero_haqi')) return
   const frameSize = 24
   const dirs = ['down', 'up', 'left', 'right'] as const
 
@@ -81,6 +83,8 @@ export function generateCharacterAtlases(scene: Phaser.Scene) {
 
 // Kendaraan decor pixel-art (mobil, motor, sepeda) — diparkir di pinggir jalan
 export function generateVehicleTextures(scene: Phaser.Scene) {
+  // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
+  if (scene.textures.exists('vehicle_car_red')) return
   const drawWheel = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
     px(ctx, x, y, 4, 4, OUTLINE)
     px(ctx, x + 1, y + 1, 2, 2, '#555555')

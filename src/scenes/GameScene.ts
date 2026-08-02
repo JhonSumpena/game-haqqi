@@ -534,7 +534,8 @@ export class GameScene extends Phaser.Scene {
       const d = Phaser.Math.Distance.Between(attackX, attackY, z.x, z.y)
       if (d < weapon.range) {
         z.hp -= weapon.damage
-        z.setTintFill()
+        // Phaser 4: setTintFill() deprecated → setTint + TintModes.FILL
+        z.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL)
         this.time.delayedCall(80, () => z.clearTint())
         this.cameras.main.shake(60, 0.003)
         if (z.hp <= 0) {

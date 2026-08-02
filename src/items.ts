@@ -22,6 +22,8 @@ export const ITEM_TYPES: ItemType[] = [
 // Gambar sprite item procedural (fallback tanpa asset PNG eksternal)
 // Dipanggil di BootScene.create — bikin texture canvas per item
 export function generateItemTextures(scene: Phaser.Scene) {
+  // Guard: kalau texture uda ada (HMR reload), skip biar ga dobel
+  if (scene.textures.exists('item_cimol')) return
   const size = 16
   for (const it of ITEM_TYPES) {
     const canvas = scene.textures.createCanvas(`item_${it.id}`, size, size)
