@@ -103,8 +103,8 @@ body.portrait #app {
   position: fixed;
   right: max(20px, env(safe-area-inset-right));
   bottom: max(24px, env(safe-area-inset-bottom));
-  width: 84px;
-  height: 84px;
+  width: clamp(64px, 20vmin, 92px);
+  height: clamp(64px, 20vmin, 92px);
   border-radius: 50%;
   border: 3px solid rgba(255, 217, 61, 0.7);
   background: radial-gradient(circle at 30% 30%, rgba(255, 107, 107, 0.85), rgba(200, 30, 30, 0.75));

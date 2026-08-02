@@ -40,6 +40,21 @@ export const CHAPTER_MUSIC: Record<string, MusicTheme> = {
   sarang: 'sarang',
 }
 
+// Unlock audio iOS: Safari ga mainin audio sebelum user gesture pertama.
+// Panggil sekali di gesture pertama (main.ts).
+export function unlockAudio() {
+  try {
+    // Phaser 4: unlock semua audio context
+    const game = (window as unknown as { __phaser_game?: { sound: { unlock: () => void } } }).__phaser_game
+    if (game?.sound) game.sound.unlock()
+    // Fallback: resume AudioContext langsung
+    const ctx = (window as unknown as { __audio_ctx?: AudioContext }).__audio_ctx
+    if (ctx && ctx.state === 'suspended') void ctx.resume()
+  } catch {
+    // ignore
+  }
+}
+
 // Manager musik sederhana: fade in/out antar track, satu instance global
 export class MusicManager {
   private static current: Phaser.Sound.BaseSound | null = null

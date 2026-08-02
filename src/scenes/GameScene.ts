@@ -43,7 +43,7 @@ export class GameScene extends Phaser.Scene {
   private _animTimer = 0
   private onAttackBtnDown: (() => void) | null = null
   private onAttackBtnUp: (() => void) | null = null
-  // Scale factor UI: internal resolution 480x270 (mobile) vs 960x540 (desktop)
+  // Scale factor UI: internal/CSS height → joystick konsisten ~55px CSS di semua device
   private uiScale = 1
 
   constructor() {
@@ -64,7 +64,8 @@ export class GameScene extends Phaser.Scene {
     this.hpTexts = []
 
     const location = LOCATIONS[this.chapter]
-    this.uiScale = this.scale.width / 960
+    const cssH = this.scale.displaySize.height || 1
+    this.uiScale = this.scale.height / cssH
     this.buildMap(location.theme)
 
     // Musik bab sesuai tema
@@ -96,7 +97,7 @@ export class GameScene extends Phaser.Scene {
     this.add
       .text(this.exitPoint.x, this.exitPoint.y - 30, `${goalLabel} ➜`, {
         fontFamily: 'sans-serif',
-        fontSize: '12px',
+        fontSize: '13px',
         color: '#ffd93d',
         backgroundColor: 'rgba(0,0,0,0.6)',
         padding: { x: 4, y: 2 },
@@ -259,7 +260,7 @@ export class GameScene extends Phaser.Scene {
       this.add
         .text(l.x * DISPLAY_TILE + DISPLAY_TILE / 2, l.y * DISPLAY_TILE + DISPLAY_TILE / 2, l.text, {
           fontFamily: 'sans-serif',
-          fontSize: '9px',
+          fontSize: '11px',
           color: '#ffffff',
           stroke: '#000000',
           strokeThickness: 3,
@@ -337,7 +338,7 @@ export class GameScene extends Phaser.Scene {
       this.add
         .text(px, py + 20, p.label, {
           fontFamily: 'sans-serif',
-          fontSize: '10px',
+          fontSize: '12px',
           color: p.color,
           stroke: '#000000',
           strokeThickness: 3,
@@ -371,7 +372,7 @@ export class GameScene extends Phaser.Scene {
     const nameText = this.add
       .text(x, y - DISPLAY_TILE, heroDef.name, {
         fontFamily: 'sans-serif',
-        fontSize: '11px',
+        fontSize: '13px',
         color: '#ffffff',
         stroke: '#000000',
         strokeThickness: 3,
@@ -391,17 +392,20 @@ export class GameScene extends Phaser.Scene {
 
   private createJoystick() {
     const s = this.uiScale
-    const baseX = 110 * s
-    const baseY = this.scale.height - 110 * s
-    this.joystickBase = this.add.circle(baseX, baseY, 55 * s, 0xffffff, 0.15).setScrollFactor(0).setDepth(100)
+    // Posisi home (kiri-bawah) — dipakai pas joystick ga aktif
+    this.joystickBase = this.add.circle(110 * s, this.scale.height - 110 * s, 55 * s, 0xffffff, 0.15).setScrollFactor(0).setDepth(100)
     this.joystickBase.setStrokeStyle(2, 0xffffff, 0.4)
-    this.joystickKnob = this.add.circle(baseX, baseY, 24 * s, 0xffffff, 0.4).setScrollFactor(0).setDepth(101)
+    this.joystickKnob = this.add.circle(110 * s, this.scale.height - 110 * s, 24 * s, 0xffffff, 0.4).setScrollFactor(0).setDepth(101)
+    this.joystickBase.setAlpha(0.5)
+    this.joystickKnob.setAlpha(0.5)
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const d = Phaser.Math.Distance.Between(pointer.x, pointer.y, this.joystickBase.x, this.joystickBase.y)
-      if (d < 80 * s) {
+      // Floating joystick: area kiri 55% layar → joystick pindah ke titik sentuh
+      if (pointer.x < this.scale.width * 0.55) {
         this.joystickActive = true
         this.joystickPointerId = pointer.id
+        this.joystickBase.setPosition(pointer.x, pointer.y).setAlpha(1)
+        this.joystickKnob.setPosition(pointer.x, pointer.y).setAlpha(1)
       }
     })
 
@@ -425,7 +429,9 @@ export class GameScene extends Phaser.Scene {
       this.joystickPointerId = null
       this.moveVec.x = 0
       this.moveVec.y = 0
-      this.joystickKnob.setPosition(this.joystickBase.x, this.joystickBase.y)
+      // Reset ke home (kiri-bawah), redup lagi
+      this.joystickBase.setPosition(110 * s, this.scale.height - 110 * s).setAlpha(0.5)
+      this.joystickKnob.setPosition(110 * s, this.scale.height - 110 * s).setAlpha(0.5)
     })
   }
 

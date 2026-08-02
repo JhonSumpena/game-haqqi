@@ -27,9 +27,9 @@ export class PuzzleScene extends Phaser.Scene {
     bg.fillRect(0, 0, width, height)
 
     this.add
-      .text(width / 2, 60, '🧩 SUSUN PETA', {
+      .text(width / 2, height * 0.12, '🧩 SUSUN PETA', {
         fontFamily: '"Comic Sans MS", cursive',
-        fontSize: '36px',
+        fontSize: `${Math.max(24, Math.round(height * 0.07))}px`,
         color: '#ffd93d',
         stroke: '#8b0000',
         strokeThickness: 5,
@@ -37,17 +37,17 @@ export class PuzzleScene extends Phaser.Scene {
       .setOrigin(0.5)
 
     this.add
-      .text(width / 2, 100, 'Seret potongan peta ke tempat yang benar!', {
+      .text(width / 2, height * 0.2, 'Seret potongan peta ke tempat yang benar!', {
         fontFamily: 'sans-serif',
-        fontSize: '16px',
+        fontSize: `${Math.max(13, Math.round(height * 0.03))}px`,
         color: '#a8dadc',
       })
       .setOrigin(0.5)
 
-    // Slot (posisi tujuan) — grid 2x2 di tengah
-    const slotSize = 110
+    // Slot (posisi tujuan) — grid 2x2 di tengah, ukuran adaptif ke layar
+    const slotSize = Phaser.Math.Clamp(Math.round(height * 0.2), 60, 110)
     const startX = width / 2 - slotSize * 0.75
-    const startY = 180
+    const startY = height * 0.32
     PIECES.forEach((p, i) => {
       const col = i % 2
       const row = Math.floor(i / 2)
@@ -68,7 +68,7 @@ export class PuzzleScene extends Phaser.Scene {
       this.add
         .text(piece.x, piece.y, p.label, {
           fontFamily: '"Comic Sans MS", cursive',
-          fontSize: '34px',
+          fontSize: `${Math.max(20, Math.round(slotSize * 0.32))}px`,
           color: '#ffffff',
           stroke: '#000000',
           strokeThickness: 4,
@@ -109,7 +109,7 @@ export class PuzzleScene extends Phaser.Scene {
     this.hintText = this.add
       .text(width / 2, height - 80, '', {
         fontFamily: 'sans-serif',
-        fontSize: '18px',
+        fontSize: `${Math.max(13, Math.round(height * 0.035))}px`,
         color: '#e8e8f0',
       })
       .setOrigin(0.5)
