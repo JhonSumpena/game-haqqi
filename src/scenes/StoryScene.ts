@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { ensureStoryBg } from '../art/story_bg'
 
 interface ChapterDef {
   title: string
@@ -127,10 +128,27 @@ export class StoryScene extends Phaser.Scene {
       return
     }
 
-    // Background
-    const bg = this.add.graphics()
-    bg.fillGradientStyle(0x0f0f23, 0x1a1a2e, 0x0f0f23, 0x16213e, 1)
-    bg.fillRect(0, 0, width, height)
+    // Background per bab. Prioritas: gambar asli di assets/story/babN.png.
+    // Kalau file-nya belum ada, pakai scene procedural (art/story_bg.ts) —
+    // jadi semua bab tetap ada latarnya, tinggal ditimpa kalau gambarnya jadi.
+    const imgKey = `story_bab${this.chapterIndex + 1}`
+    const bgKey = this.textures.exists(imgKey) ? imgKey : ensureStoryBg(this, this.chapterIndex)
+    const src = this.textures.get(bgKey).getSourceImage()
+    const cover = Math.max(width / src.width, height / src.height)
+    this.add
+      .image(width / 2, height / 2, bgKey)
+      .setDisplaySize(src.width * cover, src.height * cover)
+      .setDepth(0)
+
+    // Peredup: tipis di seluruh layar + pita lebih gelap di area teks,
+    // biar cerita tetap kebaca di atas gambar seramai apa pun
+    const dark = this.add.graphics().setDepth(1)
+    dark.fillStyle(0x080a14, 0.34)
+    dark.fillRect(0, 0, width, height)
+    dark.fillStyle(0x080a14, 0.55)
+    dark.fillRect(0, height * 0.4, width, height * 0.32)
+    dark.fillStyle(0x080a14, 0.45)
+    dark.fillRect(0, 0, width, height * 0.26)
 
     // Judul bab — fit-to-width biar ga kepotong ("Bab 7: Menuju Sarang Zombie" panjang)
     const titleSize = fitFont(chapter.title, fs(0.12, 0.058), 'Pixelify Sans', width * 0.9)
@@ -143,6 +161,7 @@ export class StoryScene extends Phaser.Scene {
         strokeThickness: 6,
       })
       .setOrigin(0.5)
+      .setDepth(2)
 
     this.storyText = this.add
       .text(width / 2, height * 0.55, '', {
@@ -151,16 +170,22 @@ export class StoryScene extends Phaser.Scene {
         color: '#e8e8f0',
         align: 'center',
         wordWrap: { width: width * 0.8 },
+        stroke: '#000000',
+        strokeThickness: 4,
       })
       .setOrigin(0.5)
+      .setDepth(2)
 
     this.add
       .text(width / 2, height * 0.88, 'KLIK / TEKAN SPASI untuk lanjut ▶', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.05, 0.025)}px`,
         color: '#a8dadc',
+        stroke: '#000000',
+        strokeThickness: 3,
       })
       .setOrigin(0.5)
+      .setDepth(2)
 
     // Input
     this.chapterKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE)

@@ -33,6 +33,16 @@ export class BootScene extends Phaser.Scene {
     // semuanya digantikan texture procedural 48x48 di art/terrain.ts & road.ts.
     // Yang lama cuma 16px di-stretch 3x, jadi buram di sebelah sprite 48px.
 
+    // Background cutscene per bab (opsional). Kalau file-nya belum ada,
+    // load-nya gagal diam-diam dan StoryScene otomatis pakai versi procedural.
+    this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
+      // Cuma background cerita yang boleh absen — sisanya tetap dilaporkan
+      if (!file.key.startsWith('story_bab')) console.warn('Aset gagal dimuat:', file.key)
+    })
+    for (let i = 1; i <= 8; i++) {
+      this.load.image(`story_bab${i}`, `assets/story/bab${i}.png`)
+    }
+
     // Gambar menu + karakter (asset user)
     this.load.image('lobby_bg', 'assets/img/lobby.png')
     this.load.image('portrait_haqi', 'assets/img/haqi.png')
