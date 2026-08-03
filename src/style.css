@@ -294,3 +294,52 @@ body {
 }
 
 
+
+/* ===== Papan skor ===== */
+#lb-box {
+  background: #16182a;
+  border: 3px solid #ffd93d;
+  border-radius: 14px;
+  padding: 18px 16px 14px;
+  width: min(92vw, 420px);
+  max-height: 86vh;
+  overflow-y: auto;
+  font-family: 'Pixelify Sans', sans-serif;
+  color: #e8e8f0;
+}
+#lb-box h2 {
+  margin: 0 0 2px;
+  color: #ffd93d;
+  font-size: 22px;
+}
+.lb-sub {
+  color: #9a9ab0;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+.lb-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px;
+  border-radius: 9px;
+}
+.lb-row:nth-child(odd) { background: rgba(255, 255, 255, 0.04); }
+.lb-row.lb-me { background: rgba(255, 217, 61, 0.14); }
+.lb-rank { min-width: 30px; font-size: 17px; text-align: center; }
+.lb-name { flex: 1; font-size: 15px; line-height: 1.25; }
+.lb-name small { color: #9a9ab0; font-size: 11px; }
+.lb-score { color: #ffd93d; font-weight: 700; font-size: 15px; white-space: nowrap; }
+.lb-actions { display: flex; gap: 8px; margin-top: 14px; }
+.lb-actions button {
+  flex: 1;
+  padding: 11px;
+  border: none;
+  border-radius: 9px;
+  background: #2a2c38;
+  color: #fff;
+  font-family: 'Pixelify Sans', sans-serif;
+  font-size: 14px;
+  cursor: pointer;
+}
+.lb-actions #lb-close { background: #c0392b; }

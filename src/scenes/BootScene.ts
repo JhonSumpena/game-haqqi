@@ -7,7 +7,6 @@ import { generateBaseHeroAtlases, generateHeroPortrait, drawArmorIconTorso, ARMO
 import { generateWeaponTextures, generateWeaponIcons, generateArmorIcons } from '../art/weapons'
 import { generateItemTextures, generateCoinTexture } from '../items'
 import { generateRoadTextures } from '../road'
-import { MUSIC_FILES } from '../audio'
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -24,29 +23,22 @@ export class BootScene extends Phaser.Scene {
     this.load.audio('levelup', 'assets/kenney_rpg-audio/Audio/metalClick.ogg')
     this.load.audio('error', 'assets/kenney_rpg-audio/Audio/doorClose_1.ogg')
 
-    // Musik CC0 dari OpenGameArt
-    for (const cfg of Object.values(MUSIC_FILES)) {
-      this.load.audio(cfg.key, cfg.file)
-    }
+    // Musik TIDAK di-preload di sini. MusicManager.play() ngunduh track-nya
+    // pas theme-nya dipakai. Dulu 7 track (~10 MB) diunduh semua sebelum menu
+    // muncul — itu penyebab utama loading lama di HP.
 
     // Tile Kenney 16x16 (aspal/rumput/atap/pohon) udah ga di-load lagi —
     // semuanya digantikan texture procedural 48x48 di art/terrain.ts & road.ts.
     // Yang lama cuma 16px di-stretch 3x, jadi buram di sebelah sprite 48px.
 
-    // Background cutscene per bab (opsional). Kalau file-nya belum ada,
-    // load-nya gagal diam-diam dan StoryScene otomatis pakai versi procedural.
-    this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
-      // Cuma background cerita yang boleh absen — sisanya tetap dilaporkan
-      if (!file.key.startsWith('story_bab')) console.warn('Aset gagal dimuat:', file.key)
-    })
-    for (let i = 1; i <= 8; i++) {
-      this.load.image(`story_bab${i}`, `assets/story/bab${i}.png`)
-    }
+    // Background cerita di-load di StoryScene — cuma bab yang lagi dibuka,
+    // bukan kedelapan-delapannya sekaligus.
 
     // Gambar menu + karakter (asset user)
+    // lobby_bg dipakai langsung di menu → tetap di sini.
+    // Portrait Haqi/Shaka (~2 MB) cuma muncul di picker adventure → di-load
+    // MenuScene pas picker-nya dibuka.
     this.load.image('lobby_bg', 'assets/img/lobby.png')
-    this.load.image('portrait_haqi', 'assets/img/haqi.png')
-    this.load.image('portrait_shaka', 'assets/img/shaka.png')
   }
 
   create() {

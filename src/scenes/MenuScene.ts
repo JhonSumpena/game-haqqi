@@ -4,6 +4,15 @@ import { loadSave, saveGame, clearSave, HEROES, JOBS, HERO_DEFAULT_JOBS } from '
 import type { SaveData } from '../config'
 import { version as GAME_VERSION } from '../../package.json'
 import { generateHeroPortrait } from '../art/hero_hd'
+import { topScores, getPlayerName, setPlayerName } from '../leaderboard'
+
+// Nama pemain ditampilkan lewat innerHTML — di-escape biar nama aneh
+// (atau nama dari papan skor online nanti) ga bisa nyisipin markup
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string
+  )
+}
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
@@ -144,10 +153,14 @@ export class MenuScene extends Phaser.Scene {
     const hideCredit = () => {
       creditBtn.t.setVisible(false)
       creditBtn.box.setVisible(false)
+      lbBtn.t.setVisible(false)
+      lbBtn.box.setVisible(false)
     }
     const showCreditBtn = () => {
       creditBtn.t.setVisible(true)
       creditBtn.box.setVisible(true)
+      lbBtn.t.setVisible(true)
+      lbBtn.box.setVisible(true)
     }
 
     const showAdventurePicker = () => {
@@ -212,6 +225,23 @@ export class MenuScene extends Phaser.Scene {
         return generateHeroPortrait(this, id)
       }
 
+      // Foto Haqi & Shaka (~2 MB) baru diunduh SEKARANG, pas picker dibuka —
+      // bukan di BootScene. Sambil nunggu, kartunya pakai portrait procedural
+      // dan otomatis di-swap begitu fotonya siap.
+      const photoFiles: [string, string][] = [
+        ['portrait_haqi', 'assets/img/haqi.png'],
+        ['portrait_shaka', 'assets/img/shaka.png'],
+      ]
+      const perluUnduh = photoFiles.filter(([k]) => !this.textures.exists(k))
+      if (perluUnduh.length) {
+        perluUnduh.forEach(([k, url]) => this.load.image(k, url))
+        this.load.once(Phaser.Loader.Events.COMPLETE, () => {
+          // Kartu digambar ulang cuma kalau picker-nya masih kebuka
+          if (overlay.active) renderHeroCards()
+        })
+        this.load.start()
+      }
+
       // Crop portrait ke lingkaran via canvas — texture permanen, ga kena transform container (fix tempelan)
       const makeCirclePortrait = (srcKey: string, dstKey: string) => {
         if (this.textures.exists(dstKey)) return
@@ -234,7 +264,13 @@ export class MenuScene extends Phaser.Scene {
         canvas.refresh()
       }
 
-      HEROES.forEach((h, i) => {
+      // Digambar ulang kalau foto hero baru selesai diunduh
+      const renderHeroCards = () => {
+        heroCards.forEach((c) => c.destroy())
+        heroBoxes.forEach((b) => b.destroy())
+        heroCards.length = 0
+        heroBoxes.length = 0
+        HEROES.forEach((h, i) => {
         const x = startX + i * gap
         const isSel = h.id === selectedHero
 
@@ -316,7 +352,9 @@ export class MenuScene extends Phaser.Scene {
         })
         card.setScale(isSel ? 1.06 : 1)
         heroCards.push(card)
-      })
+        })
+      }
+      renderHeroCards()
 
       // Job selector — 3 tombol
       this.add
@@ -499,6 +537,62 @@ export class MenuScene extends Phaser.Scene {
         closeBtn.box.destroy()
       })
     }
+
+    // ===== Papan skor (panel DOM, sama pola kayak toko) =====
+    const showLeaderboard = () => {
+      if (document.getElementById('lb-panel')) return
+      const panel = document.createElement('div')
+      panel.id = 'lb-panel'
+      panel.style.cssText =
+        'position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.72)'
+
+      const render = () => {
+        const top = topScores(10)
+        const me = getPlayerName()
+        const rows = top.length
+          ? top
+              .map((e, i) => {
+                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`
+                const detail =
+                  e.mode === 'adventure' ? `Floor ${e.floor}` : `Bab ${e.chapter + 1}`
+                const mine = e.name === me ? ' lb-me' : ''
+                return `<div class="lb-row${mine}">
+                  <span class="lb-rank">${medal}</span>
+                  <span class="lb-name">${escapeHtml(e.name)}<br/><small>${detail} • Lv.${e.level} • ${e.kills} kill</small></span>
+                  <span class="lb-score">${e.score.toLocaleString('id-ID')}</span>
+                </div>`
+              })
+              .join('')
+          : '<p style="color:#9a9ab0;text-align:center;margin:18px 0">Belum ada skor. Main dulu!</p>'
+
+        panel.innerHTML = `
+          <div id="lb-box">
+            <h2>🏆 Papan Skor</h2>
+            <div class="lb-sub">Nama kamu: <b>${escapeHtml(me)}</b> — skor tersimpan di browser ini</div>
+            ${rows}
+            <div class="lb-actions">
+              <button id="lb-rename">✎ Ganti Nama</button>
+              <button id="lb-close">TUTUP</button>
+            </div>
+          </div>`
+
+        panel.querySelector('#lb-close')!.addEventListener('click', () => panel.remove())
+        panel.querySelector('#lb-rename')!.addEventListener('click', () => {
+          const input = window.prompt('Nama kamu (maks 16 huruf):', me)
+          if (input !== null) {
+            setPlayerName(input)
+            render()
+          }
+        })
+      }
+      render()
+      document.body.appendChild(panel)
+    }
+
+    const lbBtn = makeBtn('🏆 PAPAN SKOR', height * 0.82, width * 0.34, 0x8a6a1a, 0xffd93d)
+    lbBtn.box.setDepth(21)
+    lbBtn.t.setDepth(22)
+    lbBtn.t.on('pointerdown', () => showLeaderboard())
 
     const creditBtn = makeBtn('ℹ KREDIT', height * 0.88, width * 0.3, 0x2c3e50, 0x8fa3b8)
     creditBtn.box.setDepth(21)

@@ -11,6 +11,7 @@ import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
 import { VEHICLE_KEYS, VEHICLE_SIZES } from '../art/vehicles'
 import { SHOP_ITEMS, buyItem, isOwned, canAfford, getShopItems } from '../shop'
 import { levelFromXp, xpForLevel, statBonus, heroMaxHp, heroDamage } from '../progression'
+import { submitScore, computeScore, getPlayerName } from '../leaderboard'
 import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
 import { weaponTextureKey, weaponIconKey, armorIconKey, WEAPON_TRAIL } from '../art/weapons'
 
@@ -289,6 +290,8 @@ export class GameScene extends Phaser.Scene {
   private statPoints = 0
   private stats = { str: 0, agi: 0, luck: 0, vit: 0 }
   private adventureHero = 'haqi'
+  // Dipakai buat perhitungan poin papan skor
+  private kills = 0
 
   constructor() {
     super('Game')
@@ -306,6 +309,7 @@ export class GameScene extends Phaser.Scene {
 
     this.weaponKey = save?.weaponId ?? 'stick'
     this.gameWon = false
+    this.kills = 0
     // Reset input state — scene.restart() pake instance sama, kalo ga di-reset
     // moveVec lama nyangkut → hero jalan sendiri pas map kebuka
     this.moveVec.x = 0
@@ -398,29 +402,27 @@ export class GameScene extends Phaser.Scene {
     // Exit zone (exitPoint dari data bab, fallback global)
     this.exitZone = this.add.zone(this.exitPoint.x, this.exitPoint.y, DISPLAY_TILE, DISPLAY_TILE)
     this.physics.add.existing(this.exitZone)
-    const goalLabel = location.goal ?? 'PINTU KELUAR'
+    const goalLabel = location.goal ?? (this.mode === 'adventure' ? 'GERBANG' : 'PINTU KELUAR')
+
+    // ===== Gate circle — pintu portal ke bab/floor berikutnya =====
+    // Ganti panah kuning: portal bulat berputar yang jelas "dilewati", bukan
+    // panah yang cuma nunjuk arah.
+    this.exitGate = this.add.graphics().setDepth(6)
+    this.exitGateGlow = this.add.graphics().setDepth(5)
     this.add
-      .text(this.exitPoint.x, this.exitPoint.y - 30, `${goalLabel} ➜`, {
+      .text(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE * 0.95, goalLabel, {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: '13px',
-        color: '#ffd93d',
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        padding: { x: 4, y: 2 },
+        color: '#9fe8ff',
+        stroke: '#001018',
+        strokeThickness: 4,
       })
       .setOrigin(0.5)
+      .setDepth(7)
 
-    // Panah penunjuk exit (HUD, selalu kelihatan)
-    this.exitArrow = this.add
-      .text(0, 0, '➜', {
-        fontFamily: '"Pixelify Sans", sans-serif',
-        fontSize: `${this.fs(0.12, 0.06)}px`,
-        color: '#ffd93d',
-        stroke: '#000000',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(99)
+    // Penunjuk arah gate di tepi layar (HUD) — bentuknya lingkaran kecil,
+    // senada sama portalnya
+    this.exitArrow = this.add.graphics().setScrollFactor(0).setDepth(99)
 
     // Keyboard
     this.cursors = this.input.keyboard!.createCursorKeys()
@@ -481,7 +483,9 @@ export class GameScene extends Phaser.Scene {
   private mapWidth = 0
   private mapHeight = 0
   private spawnPoint = { x: 0, y: 0 }
-  private exitArrow!: Phaser.GameObjects.Text
+  private exitArrow!: Phaser.GameObjects.Graphics
+  private exitGate!: Phaser.GameObjects.Graphics
+  private exitGateGlow!: Phaser.GameObjects.Graphics
   // Map data — instance fields biar bisa diganti procedural (adventure mode)
   private mapCols = MAP_COLS
   private mapRows = MAP_ROWS
@@ -890,7 +894,12 @@ export class GameScene extends Phaser.Scene {
       { x: 31, y: 32, icon: '🏫', label: 'SMP 258', color: '#74c69d' },
       { x: 35, y: 42, icon: '🚔', label: 'Polsek Bulak Ringin', color: '#74a9ff' },
     ]
+    const exitTileX = Math.floor(this.exitPoint.x / DISPLAY_TILE)
+    const exitTileY = Math.floor(this.exitPoint.y / DISPLAY_TILE)
     pois.forEach((p) => {
+      // POI yang persis nimpa gate exit di-skip — gate-nya udah punya label
+      // sendiri, kalau ga labelnya dobel di titik yang sama
+      if (p.x === exitTileX && p.y === exitTileY) return
       const px = p.x * DISPLAY_TILE + DISPLAY_TILE / 2
       const py = p.y * DISPLAY_TILE + DISPLAY_TILE / 2
       this.add.text(px, py - 4, p.icon, { fontSize: '26px' }).setOrigin(0.5).setDepth(4.5)
@@ -1040,6 +1049,55 @@ export class GameScene extends Phaser.Scene {
     spr.weaponSpr = wpn
 
     return spr
+  }
+
+  // Gate circle di titik exit — cincin berputar + partikel tersedot ke tengah.
+  // Pemain lewat lingkaran ini buat lanjut ke bab / floor berikutnya.
+  private drawExitGate() {
+    const t = this.time.now / 1000
+    const x = this.exitPoint.x
+    const y = this.exitPoint.y
+    const R = DISPLAY_TILE * 0.62
+
+    // Halo di tanah — napas pelan
+    this.exitGateGlow.clear()
+    const breath = 0.5 + 0.5 * Math.sin(t * 2)
+    this.exitGateGlow.fillStyle(0x2ad4ff, 0.1 + 0.06 * breath)
+    this.exitGateGlow.fillCircle(x, y, R * (1.7 + 0.12 * breath))
+    this.exitGateGlow.fillStyle(0x2ad4ff, 0.12)
+    this.exitGateGlow.fillCircle(x, y, R * 1.15)
+
+    this.exitGate.clear()
+    // Pusaran dalam
+    this.exitGate.fillStyle(0x07293d, 0.85)
+    this.exitGate.fillCircle(x, y, R * 0.86)
+    this.exitGate.fillStyle(0x0d4a6b, 0.6)
+    this.exitGate.fillCircle(x, y, R * 0.6)
+    this.exitGate.fillStyle(0x9fe8ff, 0.35 + 0.2 * breath)
+    this.exitGate.fillCircle(x, y, R * 0.26)
+
+    // Dua cincin berputar arah berlawanan — kesan portal hidup
+    for (const [rad, speed, seg, w, alpha] of [
+      [R, 1.1, 10, 4, 0.95],
+      [R * 0.72, -1.7, 7, 3, 0.7],
+    ] as const) {
+      this.exitGate.lineStyle(w, 0x6fdcff, alpha)
+      for (let i = 0; i < seg; i++) {
+        const a0 = t * speed + (i / seg) * Math.PI * 2
+        this.exitGate.beginPath()
+        this.exitGate.arc(x, y, rad, a0, a0 + Math.PI / seg)
+        this.exitGate.strokePath()
+      }
+    }
+
+    // Partikel tersedot masuk
+    for (let i = 0; i < 7; i++) {
+      const p = ((t * 0.55 + i / 7) % 1)
+      const a = i * 2.39 + t * 0.9
+      const d = R * 1.5 * (1 - p)
+      this.exitGate.fillStyle(0xd8f6ff, (1 - p) * 0.8)
+      this.exitGate.fillCircle(x + Math.cos(a) * d, y + Math.sin(a) * d, 1.5 + (1 - p) * 2)
+    }
   }
 
   // Arah hadap (4 arah) dari sudut radian
@@ -1489,6 +1547,30 @@ export class GameScene extends Phaser.Scene {
       stats: this.stats,
       adventureHero: this.adventureHero,
     }
+  }
+
+  // Kirim hasil run ke papan skor (lokal). Dipanggil pas mati & pas tamat.
+  private submitRun() {
+    const rank = submitScore({
+      name: getPlayerName(),
+      score: computeScore({
+        mode: this.mode,
+        floor: this.floor,
+        chapter: this.chapter,
+        level: this.level,
+        gold: this.gold,
+        kills: this.kills,
+      }),
+      floor: this.floor,
+      chapter: this.chapter,
+      level: this.level,
+      gold: this.gold,
+      kills: this.kills,
+      mode: this.mode,
+      hero: this.player?.heroId ?? this.adventureHero,
+      job: this.jobId,
+    } as Parameters<typeof submitScore>[0])
+    this.registry.set('lastRank', rank)
   }
 
   private persistSave() {
@@ -2213,6 +2295,7 @@ export class GameScene extends Phaser.Scene {
       }
       z.destroy()
       this.zombies = this.zombies.filter((zz) => zz !== z)
+      this.kills++
       if (z.xp) this.addXp(z.xp)
       const g = z.gold ?? 0
       if (g > 0) {
@@ -2706,6 +2789,7 @@ export class GameScene extends Phaser.Scene {
 
     // Player mati?
     if (this.player.hp <= 0) {
+      this.submitRun()
       this.scene.start('GameOver')
       return
     }
@@ -2860,16 +2944,32 @@ export class GameScene extends Phaser.Scene {
       item.y = item.getData('baseY') + Math.sin(this.time.now / 300 + i) * 4
     })
 
-    // Panah penunjuk exit: di tepi layar kalau exit di luar, di atas exit kalau kelihatan
+    // ===== Gate circle: portal berputar di titik exit =====
+    this.drawExitGate()
+
+    // Penunjuk gate di tepi layar kalau portalnya di luar pandangan
     const cam = this.cameras.main
     const exRelX = this.exitPoint.x - cam.scrollX
     const exRelY = this.exitPoint.y - cam.scrollY
     const margin = 70
-    const ax = Phaser.Math.Clamp(exRelX, margin, this.scale.width - margin)
-    const ay = Phaser.Math.Clamp(exRelY, margin, this.scale.height - margin)
-    this.exitArrow.setPosition(ax, ay)
-    this.exitArrow.setRotation(Phaser.Math.Angle.Between(ax, ay, exRelX, exRelY))
-    this.exitArrow.setAlpha(0.65 + 0.35 * Math.sin(this.time.now / 300))
+    const onScreen =
+      exRelX > 0 && exRelX < this.scale.width && exRelY > 0 && exRelY < this.scale.height
+    this.exitArrow.clear()
+    if (!onScreen) {
+      const ax = Phaser.Math.Clamp(exRelX, margin, this.scale.width - margin)
+      const ay = Phaser.Math.Clamp(exRelY, margin, this.scale.height - margin)
+      const pulse = 0.6 + 0.4 * Math.sin(this.time.now / 300)
+      this.exitArrow.fillStyle(0x9fe8ff, 0.16 * pulse)
+      this.exitArrow.fillCircle(ax, ay, 22)
+      this.exitArrow.lineStyle(3, 0x9fe8ff, 0.85 * pulse)
+      this.exitArrow.strokeCircle(ax, ay, 14)
+      this.exitArrow.fillStyle(0xffffff, 0.9 * pulse)
+      this.exitArrow.fillCircle(ax, ay, 4)
+      // Tanda arah kecil di sisi portal yang menghadap gate
+      const a = Phaser.Math.Angle.Between(ax, ay, exRelX, exRelY)
+      this.exitArrow.fillStyle(0x9fe8ff, 0.9)
+      this.exitArrow.fillCircle(ax + Math.cos(a) * 21, ay + Math.sin(a) * 21, 3.5)
+    }
 
     // Minimap update tiap frame
     this.updateMinimap()

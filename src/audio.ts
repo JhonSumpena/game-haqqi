@@ -70,6 +70,22 @@ export class MusicManager {
     // Stop musik lama INSTAN — tween fade lama mati saat scene shutdown (double audio)
     this.stopNow()
 
+    // Musik di-load SAAT DIBUTUHKAN, bukan di BootScene. Dulu 7 track (~10 MB)
+    // diunduh semua sebelum menu muncul — itu penyebab utama loading lama di HP.
+    if (!scene.cache.audio.exists(cfg.key)) {
+      // Tandai supaya request yang sama ga dobel kalau play() kepanggil lagi
+      this.currentKey = cfg.key
+      scene.load.audio(cfg.key, cfg.file)
+      scene.load.once(Phaser.Loader.Events.COMPLETE, () => {
+        // Keburu ganti theme sebelum selesai unduh → jangan mainkan yang basi
+        if (this.currentKey !== cfg.key) return
+        this.currentKey = null
+        this.play(scene, theme, volume)
+      })
+      scene.load.start()
+      return
+    }
+
     const targetVol = volume ?? cfg.volume
     const snd = scene.sound.add(cfg.key, { loop: true, volume: 0 })
     snd.play()

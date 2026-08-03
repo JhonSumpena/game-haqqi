@@ -93,6 +93,18 @@ export class StoryScene extends Phaser.Scene {
     super('Story')
   }
 
+  // Cuma unduh background bab yang lagi dibuka. Dulu kedelapan gambar
+  // di-preload di BootScene walau pemain cuma lihat satu.
+  preload() {
+    if (this.registry.get('mode') === 'adventure') return
+    const idx = this.registry.get('chapter') ?? 0
+    const key = `story_bab${idx + 1}`
+    if (this.textures.exists(key)) return
+    // File-nya boleh belum ada — StoryScene otomatis jatuh ke background procedural
+    this.load.once(Phaser.Loader.Events.FILE_LOAD_ERROR, () => {})
+    this.load.image(key, `assets/story/bab${idx + 1}.png`)
+  }
+
   create() {
     const { width, height } = this.scale
     // Font size relatif layar — anti overflow di portrait sempit (HP)
