@@ -5,10 +5,17 @@ import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS, LABELS, SPAWN_POINT, EXIT_POI
 import { MusicManager, CHAPTER_MUSIC } from '../audio'
 import type { MusicTheme } from '../audio'
 import { spawnItems, dropCoins, spawnChests } from '../items'
+import type { MapInfo } from '../items'
 import { generateAdventureMap } from '../maps/adventure_gen'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
 import { SHOP_ITEMS, buyItem, isOwned, canAfford, getShopItems } from '../shop'
-import { levelFromXp, xpForLevel, statBonus } from '../progression'
+import { levelFromXp, xpForLevel, statBonus, heroMaxHp, heroDamage } from '../progression'
+import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
+import { weaponTextureKey, weaponIconKey, armorIconKey } from '../art/weapons'
+
+// Sprite hero sekarang 48x48 native (dulu 24x24 di-scale 2x) → skala 1:1,
+// ukuran di layar sama persis, tapi detail pixel-nya 4x lipat.
+const HERO_SCALE = DISPLAY_TILE / HERO_FRAME
 
 interface ZombieObj extends Phaser.Physics.Arcade.Sprite {
   hp: number
@@ -27,6 +34,9 @@ interface HeroObj extends Phaser.Physics.Arcade.Sprite {
   heroId: string
   lastDir: string
   followT?: Phaser.GameObjects.Text
+  // Senjata = sprite terpisah yang ngikutin hero, biar ganti senjata instan
+  // tanpa regenerate atlas dan tiap senjata punya siluet sendiri
+  weaponSpr?: Phaser.GameObjects.Sprite
 }
 
 // Jenis zombie — tiap jenis beda texture, stat, dan ukuran
@@ -59,7 +69,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 2,
     speed: [45, 75],
     damage: 1,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 26,
     barW: 26,
     color: 0x9ad0a5,
@@ -74,7 +84,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 2,
     speed: [110, 150],
     damage: 1,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 24,
     barW: 22,
     color: 0xb8d8b0,
@@ -89,7 +99,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 5,
     speed: [30, 45],
     damage: 2,
-    scale: DISPLAY_TILE / 32,
+    scale: DISPLAY_TILE / 48,
     bodySize: 34,
     barW: 40,
     color: 0x8fb08f,
@@ -105,7 +115,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 3,
     speed: [50, 80],
     damage: 1,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 24,
     barW: 24,
     color: 0xe8e8f0,
@@ -121,7 +131,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 2,
     speed: [65, 100],
     damage: 1,
-    scale: DISPLAY_TILE / 20,
+    scale: DISPLAY_TILE / 48,
     bodySize: 18,
     barW: 20,
     color: 0xc97b4a,
@@ -137,7 +147,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 4,
     speed: [85, 120],
     damage: 2,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 22,
     barW: 22,
     color: 0xffffff,
@@ -156,7 +166,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 8,
     speed: [30, 45],
     damage: 3,
-    scale: DISPLAY_TILE / 32,
+    scale: DISPLAY_TILE / 48,
     bodySize: 34,
     barW: 40,
     color: 0x6fbf6f,
@@ -171,7 +181,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 5,
     speed: [70, 100],
     damage: 2,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 22,
     barW: 22,
     color: 0xd8b4a0,
@@ -190,7 +200,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 6,
     speed: [55, 85],
     damage: 2,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 24,
     barW: 26,
     color: 0x8a5fa8,
@@ -205,7 +215,7 @@ const ZOMBIE_TYPES: ZombieType[] = [
     hp: 7,
     speed: [75, 110],
     damage: 3,
-    scale: DISPLAY_TILE / 24,
+    scale: DISPLAY_TILE / 48,
     bodySize: 24,
     barW: 26,
     color: 0xc0392b,
@@ -436,9 +446,10 @@ export class GameScene extends Phaser.Scene {
     this.spawnZombies(this.chapter)
 
     // Item healing jalanan Jakarta (5-8 per bab, random di road)
-    this.items = spawnItems(this, 7 + Math.floor(Math.random() * 4), this.spawnPoint, this.exitPoint)
+    // mapInfo() WAJIB dioper — di adventure map-nya procedural, beda dari Jagakarsa
+    this.items = spawnItems(this, 7 + Math.floor(Math.random() * 4), this.spawnPoint, this.exitPoint, this.mapInfo())
     // Chest harta karun — 2-3 per map
-    this.chests = spawnChests(this, 2 + Math.floor(Math.random() * 2), this.spawnPoint, this.exitPoint)
+    this.chests = spawnChests(this, 2 + Math.floor(Math.random() * 2), this.spawnPoint, this.exitPoint, this.mapInfo())
 
     // Shop NPC — kakek pedagang di road dekat spawn (jauh dari exit)
     this.spawnShopNpc()
@@ -457,6 +468,10 @@ export class GameScene extends Phaser.Scene {
     // PENTING: bounds physics world = ukuran map penuh (default cuma 960x540 → player stuck di spawn)
     this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight)
 
+    // Autosave tiap 5 detik. Dulu dicek `time.now % 60 === 0` di update(), tapi
+    // time.now itu float ms — modulo-nya praktis ga pernah pas 0, jadi ga pernah jalan.
+    this.time.addEvent({ delay: 5000, loop: true, callback: () => this.persistSave() })
+
     this.sound.play('footstep', { volume: 0.05 })
   }
 
@@ -472,6 +487,12 @@ export class GameScene extends Phaser.Scene {
   private roadMask = ROAD_MASK
   private buildings = BUILDINGS
   private mapLabels = LABELS
+
+  // Snapshot map aktif buat modul lain (items/chest) — tutorial pakai Jagakarsa,
+  // adventure pakai hasil generateAdventureMap()
+  private mapInfo(): MapInfo {
+    return { cols: this.mapCols, rows: this.mapRows, roadMask: this.roadMask, buildings: this.buildings }
+  }
 
   private buildMap(theme: string) {
     const cols = this.mapCols
@@ -915,10 +936,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private createHero(heroDef: (typeof HEROES)[number], x: number, y: number) {
-    // Texture: kalo ada kosmetik ter-equip & texture ada → pakai costume
-    const cosKey = this.cosmeticId !== 'none' ? `hero_${heroDef.id}_${this.cosmeticId}` : `hero_${heroDef.id}`
-    const spr = this.physics.add.sprite(x, y, this.textures.exists(cosKey) ? cosKey : `hero_${heroDef.id}`) as HeroObj
-    spr.setScale(DISPLAY_TILE / 24)
+    // Atlas HD di-generate lazy per kombinasi hero × kosmetik × armor
+    const atlasKey = ensureHeroAtlas(this, heroDef.id, this.cosmeticId, this.armorId)
+    const spr = this.physics.add.sprite(x, y, atlasKey) as HeroObj
+    spr.setScale(HERO_SCALE)
     spr.setCollideWorldBounds(true)
     spr.setDepth(10)
     // Body lebih kecil dari sprite (48px) → bisa lewat koridor jalan 1-tile (48px)
@@ -954,13 +975,11 @@ export class GameScene extends Phaser.Scene {
     // ===== Job stat mapping — STR/AGI/LUCK/VIT dari job base + stat points =====
     const job = getJob(this.jobId)
     const s = this.stats
-    // VIT → HP: base hero + VIT*2 + level bonus
-    const levelBonus = statBonus(this.level)
-    const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
+    // VIT → HP, STR + senjata → damage (rumus terpusat di progression.ts)
+    const maxHp = heroMaxHp(heroDef.hp, job, s.vit, this.level)
     spr.maxHp = maxHp
     spr.hp = maxHp
-    // STR → damage: base weapon damage + STR + level bonus, dikali job.dmgMult (fighter keras, archer ringan)
-    spr.damage = Math.round((heroDef.damage + job.baseStr + s.str + levelBonus.damage) * job.dmgMult)
+    spr.damage = heroDamage(heroDef.damage, WEAPONS[this.weaponKey].damage, job, s.str, this.level)
     // AGI → speed + attack speed (attack cooldown makin kecil)
     const moveSpeed = heroDef.speed + job.baseAgi * 3 + s.agi * 2
     spr.setData('moveSpeed', moveSpeed)
@@ -978,7 +997,48 @@ export class GameScene extends Phaser.Scene {
     spr.setData('attackDamage', spr.damage)
     spr.setData('aoe', job.aoe)
 
+    // Sprite senjata — nempel di tangan, arah & depth diatur di updateWeaponSprite()
+    const wpn = this.add.sprite(x, y, weaponTextureKey(this.weaponKey))
+    wpn.setScale(HERO_SCALE)
+    wpn.setOrigin(0.5)
+    spr.weaponSpr = wpn
+
     return spr
+  }
+
+  // Posisi + frame senjata ngikut arah hadap hero.
+  // Frame: 0 = samping, 1 = atas, 2 = bawah. Arah 'left' tinggal di-flip.
+  private updateWeaponSprite(h: HeroObj) {
+    const w = h.weaponSpr
+    if (!w) return
+    const dir = h.lastDir
+    // Offset tangan per arah. Badan hero selebar ~22px (x 13..35 di frame 48),
+    // jadi offset minimal 14px biar senjata ga nimpa dada.
+    let ox = 0
+    let oy = 3
+    if (dir === 'right') {
+      w.setFrame(0)
+      w.setFlipX(false)
+      ox = 15
+    } else if (dir === 'left') {
+      w.setFrame(0)
+      w.setFlipX(true)
+      ox = -15
+    } else if (dir === 'up') {
+      w.setFrame(1)
+      w.setFlipX(false)
+      ox = 13
+      oy = -5
+    } else {
+      w.setFrame(2)
+      w.setFlipX(false)
+      ox = -14
+      oy = 5
+    }
+    w.setPosition(h.x + ox, h.y + oy)
+    // Arah 'up' → senjata di belakang badan, selain itu di depan
+    w.setDepth(h.depth + (dir === 'up' ? -1 : 1))
+    w.setVisible(h.visible && h.active)
   }
 
   // Shop NPC — kakek pedagang di road tile dekat spawn, jauh dari exit
@@ -1001,7 +1061,7 @@ export class GameScene extends Phaser.Scene {
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
     const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
     const npc = this.physics.add.sprite(x, y, 'npc_kakek')
-    npc.setScale(DISPLAY_TILE / 24)
+    npc.setScale(DISPLAY_TILE / 48)
     npc.setDepth(9)
     npc.setImmovable(true)
     npc.setCollideWorldBounds(true)
@@ -1011,7 +1071,7 @@ export class GameScene extends Phaser.Scene {
     // Bob idle — animasi napas
     this.tweens.add({
       targets: npc,
-      scale: (DISPLAY_TILE / 24) * 1.03,
+      scale: (DISPLAY_TILE / 48) * 1.03,
       duration: 600,
       yoyo: true,
       repeat: -1,
@@ -1055,7 +1115,7 @@ export class GameScene extends Phaser.Scene {
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
     const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
     const npc = this.physics.add.sprite(x, y, 'npc_dodo')
-    npc.setScale(DISPLAY_TILE / 24)
+    npc.setScale(DISPLAY_TILE / 48)
     npc.setDepth(9)
     npc.setImmovable(true)
     npc.setCollideWorldBounds(true)
@@ -1064,7 +1124,7 @@ export class GameScene extends Phaser.Scene {
     npc.setData('isNpc', true)
     this.tweens.add({
       targets: npc,
-      scale: (DISPLAY_TILE / 24) * 1.03,
+      scale: (DISPLAY_TILE / 48) * 1.03,
       duration: 600,
       yoyo: true,
       repeat: -1,
@@ -1082,6 +1142,13 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(60)
     this.dodoNpc = npc
+  }
+
+  // Texture canvas → data URL, buat dipakai di panel DOM (shop pakai HTML, bukan Phaser)
+  private textureDataUrl(key: string): string | null {
+    if (!this.textures.exists(key)) return null
+    const src = this.textures.get(key).getSourceImage()
+    return src instanceof HTMLCanvasElement ? src.toDataURL() : null
   }
 
   // Buka panel shop (DOM overlay)
@@ -1104,8 +1171,15 @@ export class GameScene extends Phaser.Scene {
       const afford = canAfford(it, gold)
       const disabled = owned || !afford
       const lockTag = !owned && (it.minLevel ?? 0) > this.level ? `<small style="color:#ffd93d">Lv.${it.minLevel}+</small>` : ''
+      // Senjata & armor pakai sprite aslinya, bukan emoji — biar bedanya kebaca
+      const iconKey =
+        it.type === 'weapon' ? weaponIconKey(it.value) : it.type === 'armor' ? armorIconKey(it.value) : null
+      const iconUrl = iconKey ? this.textureDataUrl(iconKey) : null
+      const iconHtml = iconUrl
+        ? `<img class="shop-icon" src="${iconUrl}" alt="" />`
+        : `<span class="shop-emoji">${it.emoji}</span>`
       return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
-        <span class="shop-emoji">${it.emoji}</span>
+        ${iconHtml}
         <span class="shop-info"><b>${it.name}</b> ${lockTag}<br/><small>${it.desc}</small></span>
         <span class="shop-price">${owned ? '✔ DIMILIKI' : `💰 ${it.price}`}</span>
       </div>`
@@ -1249,13 +1323,12 @@ export class GameScene extends Phaser.Scene {
   private applyStatsToHeroes() {
     const job = getJob(this.jobId)
     const s = this.stats
-    const levelBonus = statBonus(this.level)
     this.heroes.forEach((h) => {
       const heroDef = HEROES.find((hd) => hd.id === h.heroId) ?? HEROES[0]
-      const maxHp = heroDef.hp + job.baseVit + s.vit * 2 + levelBonus.hp
+      const maxHp = heroMaxHp(heroDef.hp, job, s.vit, this.level)
       h.maxHp = maxHp
       h.hp = Math.min(h.hp, maxHp)
-      h.damage = Math.round((heroDef.damage + job.baseStr + s.str + levelBonus.damage) * job.dmgMult)
+      h.damage = heroDamage(heroDef.damage, WEAPONS[this.weaponKey].damage, job, s.str, this.level)
       h.setData('moveSpeed', heroDef.speed + job.baseAgi * 3 + s.agi * 2)
       h.setData('attackCd', Math.max(250, Math.round((700 - (job.baseAgi + s.agi) * 25) / job.atkSpeed)))
       h.setData('critChance', Math.min(50, job.critBase + (job.baseLuck + s.luck) * 2))
@@ -1276,10 +1349,11 @@ export class GameScene extends Phaser.Scene {
       this.equipWeaponVisual()
     } else if (item.type === 'armor') {
       this.armorId = item.value
+      this.refreshHeroAppearance()
     } else if (item.type === 'cosmetic') {
       this.ownedCosmetics = save.ownedCosmetics ?? []
       this.cosmeticId = item.value
-      this.applyCosmeticToHeroes()
+      this.refreshHeroAppearance()
     } else if (item.type === 'food') {
       // Heal % maxHp — relevan di semua level (bukan flat +3)
       const healPct = item.healPct ?? 0
@@ -1292,18 +1366,24 @@ export class GameScene extends Phaser.Scene {
     this.persistSave()
   }
 
-  // Ganti texture semua hero ke kosmetik (frame & scale dipertahankan)
-  private applyCosmeticToHeroes() {
+  // Regenerate atlas hero buat kombinasi kosmetik+armor sekarang.
+  // Dipanggil tiap beli kosmetik ATAU armor — dulu armor ga pernah keliatan
+  // di badan sama sekali karena ga ada yang manggil refresh.
+  private refreshHeroAppearance() {
     this.heroes.forEach((h) => {
-      const key = `hero_${h.heroId}_${this.cosmeticId}`
-      if (!this.textures.exists(key)) return
-      const frame = h.anims.currentFrame?.index ?? h.frame
+      const key = ensureHeroAtlas(this, h.heroId, this.cosmeticId, this.armorId)
+      // Frame index dipertahankan biar animasi ga ke-reset pas ganti baju
+      const frameIdx = Number(h.frame.name) || 0
       h.setTexture(key)
-      h.setFrame(frame)
+      h.setFrame(frameIdx)
     })
   }
 
   private equipWeaponVisual() {
+    // Tiap hero bawa sprite senjatanya sendiri — tinggal ganti texture
+    this.heroes.forEach((h) => h.weaponSpr?.setTexture(weaponTextureKey(this.weaponKey)))
+    // Hitung ulang damage & range — senjata sekarang beneran nambah damage
+    this.applyStatsToHeroes()
     // HUD weapon icon di-redraw pas updateHudHp
     this.updateHudHp()
   }
@@ -1343,12 +1423,13 @@ export class GameScene extends Phaser.Scene {
       this.level = newLevel
       // +2 stat point per level buat alokasi manual (STR/AGI/LUCK/VIT)
       this.statPoints += levelsGained * 2
-      // Level up: restore penuh + stat naik
-      const bonus = statBonus(newLevel)
+      // Level up: hitung ulang lewat rumus resmi, baru restore penuh.
+      // BUG lama: maxHp/damage di-reset ke `baseMaxHp`/`baseDamage` (= angka mentah
+      // dari HEROES, 5 HP & 1 dmg), jadi bonus job/VIT/STR/senjata ilang semua —
+      // naik level malah bikin hero LEBIH LEMAH.
+      this.applyStatsToHeroes()
       this.heroes.forEach((h) => {
-        h.maxHp = (h.getData('baseMaxHp') as number) + bonus.hp
         h.hp = h.maxHp
-        h.damage = (h.getData('baseDamage') as number) + bonus.damage
       })
       this.updateHpUI()
       // Efek: burst kuning + teks + suara
@@ -1637,10 +1718,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnZombies(chapter: number) {
-    // Adventure mode: difficulty scaling per floor — makin dalam makin susah.
-    // floor 1 ≈ bab 8, tiap floor naik ~1 bab.
-    const effChapter = this.mode === 'adventure' ? Math.min(10, 7 + this.floor) : chapter
-    const count = this.mode === 'adventure' ? Math.min(90, 20 + this.floor * 6) : 8 + chapter * 4
+    // Adventure: dulu `7 + floor` — floor 1 langsung setara bab 8 (bab terakhir),
+    // padahal pemain mulai level 1, solo, tanpa armor. Sekarang dipisah:
+    // - varietyChapter = jenis musuh apa aja yang muncul (naik pelan)
+    // - powerLevel     = seberapa kuat statnya (mulai dari 0)
+    const varietyChapter = this.mode === 'adventure' ? Math.min(10, 2 + Math.floor(this.floor / 1.5)) : chapter
+    // HP dan damage musuh di-skala TERPISAH. Ini kuncinya: musuh boleh tebal
+    // (seru, butuh 2-3 pukulan) tanpa harus mukul keras juga.
+    const hpLevel = this.mode === 'adventure' ? this.floor + 5 : chapter
+    const dmgLevel = this.mode === 'adventure' ? this.floor - 1 : chapter
+    const effChapter = varietyChapter
+    const count = this.mode === 'adventure' ? Math.min(90, 14 + this.floor * 5) : 8 + chapter * 4
     const bossAt = 7
     const adventureBoss = this.mode === 'adventure' && this.floor > 0 && this.floor % ADVENTURE_BOSS_EVERY === 0
 
@@ -1679,13 +1767,14 @@ export class GameScene extends Phaser.Scene {
       z.setCollideWorldBounds(true)
       // Body kecil → zombie ga ngeblok koridor, player bisa lewat
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(type.bodySize, type.bodySize)
-      // HP naik per bab — ga sekali pukul mati (adventure: +50% lagi biar menantang)
-      const hpBonus = type.key === 'zombie_brute' ? effChapter * 2 : Math.floor(effChapter * 1.5)
-      z.hp = type.hp + hpBonus + (this.mode === 'adventure' ? Math.floor(effChapter / 2) : 0)
+      // HP naik ikut hpLevel — musuh tetap butuh 2-3 pukulan
+      const hpBonus = type.key === 'zombie_brute' ? hpLevel * 2 : Math.floor(hpLevel * 1.5)
+      z.hp = type.hp + hpBonus + (this.mode === 'adventure' ? Math.floor(hpLevel / 2) : 0)
       z.maxHp = z.hp
       z.speed = Phaser.Math.Between(type.speed[0], type.speed[1])
-      // Damage scaling agresif — makin dalam makin sakit (+1 per bab, bukan cuma HP)
-      z.damage = type.damage + Math.floor(effChapter * 1.0)
+      // Damage: dulu `+1 penuh per bab` → floor 1 musuh mukul 9-11 padahal hero
+      // cuma 10 HP (sekali kena mati). Sekarang naiknya seperempat kecepatan.
+      z.damage = type.damage + Math.floor(dmgLevel / 4)
       z.xp = type.xp
       z.gold = Phaser.Math.Between(type.gold[0], type.gold[1])
       // Ranged enemy data (Kunti/Kuyang) — tembak dari jauh
@@ -1699,7 +1788,7 @@ export class GameScene extends Phaser.Scene {
         z.hp = Math.round(z.hp * scale)
         z.maxHp = z.hp
         z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
-        z.damage += Math.floor((this.floor - 1) / 2)
+        z.damage += Math.floor((this.floor - 1) / 4)
         z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
         z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
       }
@@ -1730,11 +1819,14 @@ export class GameScene extends Phaser.Scene {
       return z
     }
 
+    // Swarm ikut floor: dulu 45% flat, jadi floor 1 langsung ~90 musuh buat
+    // hero level 1. Sekarang mulai 15% dan penuh di floor 7+.
+    const swarmChance = Math.min(0.45, 0.1 + this.floor * 0.05)
     for (let i = 0; i < count; i++) {
       const z = spawnOne()
       this.zombies.push(z)
-      // Swarm: 45% chance spawn rombongan 4-7 musuh kecil di sekitar — efek rombongan lebah
-      if (Math.random() < 0.45 && this.mode === 'adventure') {
+      // Swarm: rombongan 4-7 musuh kecil di sekitar — efek rombongan lebah
+      if (Math.random() < swarmChance && this.mode === 'adventure') {
         const swarmSize = Phaser.Math.Between(4, 7)
         for (let s = 0; s < swarmSize; s++) {
           const zz = spawnOne()
@@ -1749,18 +1841,19 @@ export class GameScene extends Phaser.Scene {
 
     if (chapter === bossAt || adventureBoss) {
       const z = this.physics.add.sprite(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, 'zombie_boss') as ZombieObj
-      z.setScale(DISPLAY_TILE / 24)
-      z.setData('baseScale', DISPLAY_TILE / 24)
+      z.setScale(DISPLAY_TILE / 48)
+      z.setData('baseScale', DISPLAY_TILE / 48)
       z.setCollideWorldBounds(true)
       ;(z.body as Phaser.Physics.Arcade.Body).setSize(56, 56)
-      // Adventure boss: HP naik drastis per floor — floor 5: 30, floor 10: 60...
-      const bossHp = this.mode === 'adventure' ? 15 + this.floor * 5 : 15
+      // Boss harus kerasa boss. Dulu `15 + floor*5` → floor 5 cuma 40 HP,
+      // mati 3x pukul; kalah tebal dari brute biasa yang 42 HP.
+      const bossHp = this.mode === 'adventure' ? 60 + this.floor * 28 : 40
       z.hp = bossHp
       z.maxHp = bossHp
       z.xp = this.mode === 'adventure' ? 80 + this.floor * 20 : 80
       z.gold = this.mode === 'adventure' ? 20 + this.floor * 5 : 20
       z.speed = 60
-      z.damage = this.mode === 'adventure' ? 2 + Math.floor(this.floor / 3) : 2
+      z.damage = this.mode === 'adventure' ? 3 + Math.floor(this.floor / 2) : 3
       z.isBoss = true
       z.setDepth(6)
       this.zombies.push(z)
@@ -2112,12 +2205,12 @@ export class GameScene extends Phaser.Scene {
     this._animDist = (this._animDist ?? 0) + curSpeed * (this.game.loop.delta / 1000)
     if (moving) {
       this.player.setFrame(base + 1 + (Math.floor(this._animDist / (stepLen / 4)) % 4))
-      this.player.setScale(DISPLAY_TILE / 24)
+      this.player.setScale(HERO_SCALE)
     } else {
       // Idle: frame 0 — bob halus (napas hidup), ga kaku
       this.player.setFrame(base)
       const bobPhase = (this.time.now / 600) * Math.PI * 2
-      const bobScale = DISPLAY_TILE / 24
+      const bobScale = HERO_SCALE
       this.player.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
     }
 
@@ -2145,15 +2238,18 @@ export class GameScene extends Phaser.Scene {
         const fDist = (h.getData('animDist') as number) ?? 0
         h.setData('animDist', fDist + Math.hypot(vx, vy) * (this.game.loop.delta / 1000))
         h.setFrame(fBase + 1 + (Math.floor(h.getData('animDist') / (stepLen / 4) + (i + 1) * 0.25)) % 4)
-        h.setScale(DISPLAY_TILE / 24)
+        h.setScale(HERO_SCALE)
       } else {
         // Idle bob follower — fase geser biar ga serempak sama leader
         h.setFrame(fBase)
         const bobPhase = (this.time.now / 600) * Math.PI * 2 + (i + 1) * 0.9
-        const bobScale = DISPLAY_TILE / 24
+        const bobScale = HERO_SCALE
         h.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
       }
     })
+
+    // Senjata ngikut tiap hero (posisi, arah, depth)
+    this.heroes.forEach((h) => this.updateWeaponSprite(h))
 
     // Update label & HP bar posisi
     this.heroes.forEach((h) => {
@@ -2628,8 +2724,6 @@ export class GameScene extends Phaser.Scene {
 
     // Minimap update tiap frame
     this.updateMinimap()
-    // Save progress tiap frame (murah — cuma object kecil, localStorage throttled)
-    if (this.time.now % 60 === 0) this.persistSave()
   }
 
   shutdown() {

@@ -1,5 +1,9 @@
 import Phaser from 'phaser'
-import { generateCharacterAtlases, generateVehicleTextures, generateCosmeticAtlases, generateNpcTextures, generateDodoTexture } from '../sprites'
+import { generateVehicleTextures } from '../sprites'
+import { generateEnemyAtlases } from '../art/enemies'
+import { generateNpcTexturesHD } from '../art/npc'
+import { generateBaseHeroAtlases, generateHeroPortrait, drawArmorIconTorso, ARMOR_IDS } from '../art/hero_hd'
+import { generateWeaponTextures, generateWeaponIcons, generateArmorIcons } from '../art/weapons'
 import { generateItemTextures, generateCoinTexture } from '../items'
 import { generateRoadTextures } from '../road'
 import { MUSIC_FILES } from '../audio'
@@ -53,13 +57,20 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
-    // Generate sprite karakter procedural (fallback sampai asset custom jadi)
-    generateCharacterAtlases(this)
-    // Kosmetik superhero (per hero × costume)
-    generateCosmeticAtlases(this)
-    // NPC pedagang (kakek Jakarta)
-    generateNpcTextures(this)
-    generateDodoTexture(this)
+    // Hero HD 48x48 — atlas dasar (tanpa kosmetik/armor). Kombinasi lain
+    // di-generate lazy di GameScene pas dipakai, biar ga makan VRAM.
+    generateBaseHeroAtlases(this)
+    // Senjata: sprite yang nempel di tangan + ikon buat toko
+    generateWeaponTextures(this)
+    generateWeaponIcons(this)
+    // Ikon armor per tier — biar bedanya kelihatan di panel toko
+    generateArmorIcons(this, drawArmorIconTorso, ARMOR_IDS)
+    // Portrait Nafis (belum ada fotonya — digambar procedural, gaya sama)
+    generateHeroPortrait(this, 'nafis')
+    // Musuh, hantu & boss HD 48x48 (boss 96x96)
+    generateEnemyAtlases(this)
+    // NPC HD: Bang Ape (toko) & Mang DODO (ganti job)
+    generateNpcTexturesHD(this)
     // Kendaraan decor (mobil, motor, sepeda)
     generateVehicleTextures(this)
     // Sprite item healing (procedural — gerobak cimol, es teler, dll)

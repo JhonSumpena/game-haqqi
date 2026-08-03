@@ -28,3 +28,33 @@ export function statBonus(level: number): { hp: number; damage: number } {
     damage: Math.floor((level - 1) / 3),
   }
 }
+
+// ===== Formula stat hero =====
+// Ditaruh di sini (bukan inline di GameScene) karena dulu rumusnya dicopy di
+// createHero() DAN applyStatsToHeroes() — gampang beda kalau salah satu diubah.
+
+export interface JobStats {
+  baseStr: number
+  baseVit: number
+  dmgMult: number
+}
+
+// HP dasar sengaja tebal: di mode adventure pemain mulai level 1, solo, tanpa
+// armor. Sebelumnya Haqi cuma 10 HP dan Shaka 5 HP — padahal musuh floor 1
+// mukul 9-11, jadi mati sekali kena.
+export function heroMaxHp(baseHp: number, job: JobStats, vit: number, level: number): number {
+  return baseHp * 2 + 6 + job.baseVit * 2 + vit * 3 + statBonus(level).hp
+}
+
+// Damage senjata AKHIRNYA kepakai. Sebelumnya WEAPONS[..].damage ga pernah
+// dibaca sama sekali — beli Katana 220 gold cuma nambah jangkauan, damage tetap.
+export function heroDamage(
+  baseDamage: number,
+  weaponDamage: number,
+  job: JobStats,
+  str: number,
+  level: number
+): number {
+  const raw = baseDamage + weaponDamage + job.baseStr + str + statBonus(level).damage
+  return Math.max(1, Math.round(raw * job.dmgMult))
+}

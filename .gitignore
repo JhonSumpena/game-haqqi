@@ -25,3 +25,14 @@ dist-ssr
 
 # Musik mentah (duplikat, sudah di-copy ke public/assets/music/)
 /Mystery Music (No Copyright) - Signal To Noise by @ScottBuckley (1).mp3
+
+# Gambar mentah di root — duplikat, sudah di public/assets/img/
+/haqi.png
+/shaka.png
+/lobby.png
+/tmp_tiles.png
+
+# Claude Code: launch.json di-track (config dev server, dipakai bareng),
+# tapi preferensi lokal & state worktree jangan ikut
+.claude/settings.local.json
+.claude/worktrees/

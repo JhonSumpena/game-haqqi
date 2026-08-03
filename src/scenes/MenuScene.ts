@@ -3,6 +3,7 @@ import { MusicManager } from '../audio'
 import { loadSave, saveGame, clearSave, HEROES, JOBS, HERO_DEFAULT_JOBS } from '../config'
 import type { SaveData } from '../config'
 import { version as GAME_VERSION } from '../../package.json'
+import { generateHeroPortrait } from '../art/hero_hd'
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
@@ -138,10 +139,24 @@ export class MenuScene extends Phaser.Scene {
       return { t, box, drawBox, descT }
     }
 
+    // creditBtn dibikin paling bawah di create(); helper ini baru kepanggil
+    // pas user klik tombol, jadi aman (bukan TDZ)
+    const hideCredit = () => {
+      creditBtn.t.setVisible(false)
+      creditBtn.box.setVisible(false)
+    }
+    const showCreditBtn = () => {
+      creditBtn.t.setVisible(true)
+      creditBtn.box.setVisible(true)
+    }
+
     const showAdventurePicker = () => {
       // Layar pilih hero + job untuk mode adventure
       const overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x0a0a18, 0.94).setDepth(20)
       overlay.setInteractive() // blok klik bawah
+      // Tombol KREDIT depth-nya 21/22 (di atas overlay) — kalau ga disembunyiin
+      // teksnya nembus dan numpuk sama tombol MULAI ADVENTURE
+      hideCredit()
 
       this.add
         .text(width / 2, height * 0.05, 'PILIH KARAKTER ADVENTURE', {
@@ -189,7 +204,13 @@ export class MenuScene extends Phaser.Scene {
       const cardY = height * 0.37
       const cardH = cardW * 1.55
 
-      const heroPortraitKey = (id: string) => (id === 'nafis' ? null : `portrait_${id}`)
+      // Haqi & Shaka pakai foto asli (di-edit gaya pixel). Nafis belum ada
+      // fotonya → pakai portrait procedural, bukan lagi fallback emoji.
+      const heroPortraitKey = (id: string) => {
+        const photo = `portrait_${id}`
+        if (this.textures.exists(photo)) return photo
+        return generateHeroPortrait(this, id)
+      }
 
       // Crop portrait ke lingkaran via canvas — texture permanen, ga kena transform container (fix tempelan)
       const makeCirclePortrait = (srcKey: string, dstKey: string) => {
@@ -361,6 +382,7 @@ export class MenuScene extends Phaser.Scene {
       const backBtn = makeBtn('✕ TUTUP', height * 0.94, width * 0.5, 0xe74c3c, 0xff9a9a)
       backBtn.t.setDepth(22)
       backBtn.t.on('pointerdown', () => {
+        showCreditBtn()
         overlay.destroy()
         heroCards.forEach((c) => c.destroy())
         heroBoxes.forEach((b) => b.destroy())

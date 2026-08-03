@@ -137,9 +137,6 @@ export const COSMETICS: Cosmetic[] = [
   { id: 'ninja', name: 'Ninja Bayangan', price: 40, shirt: '#222222', pants: '#333333', mask: '#111111' },
 ]
 
-// XP curve: level 1→2 butuh 20, 9→10 butuh 180
-export const LEVEL_XP = (level: number) => level * 20
-
 // Karakter
 export interface Hero {
   id: string

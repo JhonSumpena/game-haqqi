@@ -21,8 +21,8 @@ export const SHOP_ITEMS: ShopItem[] = [
   // Senjata — lebih mahal dari upgrade bab, bisa dibeli lebih awal
   { id: 'wp_police', name: 'Senjata Polisi', desc: 'Damage +1', price: 50, emoji: '🔫', type: 'weapon', value: 'police' },
   { id: 'wp_bat', name: 'Stik Bisbol', desc: 'Damage +2', price: 90, emoji: '🏏', type: 'weapon', value: 'bat' },
-  { id: 'wp_katana', name: 'Katana Sakti', desc: 'Damage +4', price: 220, emoji: '⚔️', type: 'weapon', value: 'katana', minLevel: 8 },
-  { id: 'wp_shotgun', name: 'Shotgun', desc: 'Damage +5', price: 350, emoji: '🔫', type: 'weapon', value: 'shotgun', minLevel: 12 },
+  { id: 'wp_katana', name: 'Katana Sakti', desc: 'Damage +3', price: 220, emoji: '⚔️', type: 'weapon', value: 'katana', minLevel: 8 },
+  { id: 'wp_shotgun', name: 'Shotgun', desc: 'Damage +4', price: 350, emoji: '🔫', type: 'weapon', value: 'shotgun', minLevel: 12 },
   // Armor — kurangi damage zombie
   { id: 'ar_rompi', name: 'Rompi Polisi', desc: 'Tahan 25% damage', price: 30, emoji: '🦺', type: 'armor', value: 'rompi' },
   { id: 'ar_jaket', name: 'Jaket Kulit', desc: 'Tahan 40% damage', price: 60, emoji: '🧥', type: 'armor', value: 'jaket' },
