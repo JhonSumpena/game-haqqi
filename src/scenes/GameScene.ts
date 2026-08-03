@@ -12,7 +12,7 @@ import { VEHICLE_KEYS, VEHICLE_SIZES } from '../art/vehicles'
 import { SHOP_ITEMS, buyItem, isOwned, canAfford, getShopItems } from '../shop'
 import { levelFromXp, xpForLevel, statBonus, heroMaxHp, heroDamage } from '../progression'
 import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
-import { weaponTextureKey, weaponIconKey, armorIconKey } from '../art/weapons'
+import { weaponTextureKey, weaponIconKey, armorIconKey, WEAPON_TRAIL } from '../art/weapons'
 
 // Sprite hero sekarang 48x48 native (dulu 24x24 di-scale 2x) → skala 1:1,
 // ukuran di layar sama persis, tapi detail pixel-nya 4x lipat.
@@ -1042,11 +1042,56 @@ export class GameScene extends Phaser.Scene {
     return spr
   }
 
+  // Arah hadap (4 arah) dari sudut radian
+  private dirFromAngle(a: number): string {
+    const deg = Phaser.Math.RadToDeg(Phaser.Math.Angle.Wrap(a))
+    if (deg >= -45 && deg < 45) return 'right'
+    if (deg >= 45 && deg < 135) return 'down'
+    if (deg >= -135 && deg < -45) return 'up'
+    return 'left'
+  }
+
   // Posisi + frame senjata ngikut arah hadap hero.
   // Frame: 0 = samping, 1 = atas, 2 = bawah. Arah 'left' tinggal di-flip.
   private updateWeaponSprite(h: HeroObj) {
     const w = h.weaponSpr
     if (!w) return
+
+    // ===== Lagi nyerang: senjata yang gerak, bukan cuma efek wedge =====
+    const anim = h.getData('atkAnim') as { t0: number; dur: number; ang: number; kind: string } | undefined
+    if (anim && this.time.now < anim.t0 + anim.dur) {
+      const p = (this.time.now - anim.t0) / anim.dur
+      // Pivot di gagang (bukan tengah sprite) — biar ayunannya kayak megang beneran
+      w.setOrigin(0.18, 0.5)
+      w.setFrame(0) // pose samping: gagang di kiri, ujung ke kanan
+      w.setFlipX(false)
+      w.setVisible(h.visible && h.active)
+
+      let a: number
+      let reach: number
+      if (anim.kind === 'swing') {
+        // Ayun: tarik ke belakang dulu (windup) → sapu ke depan, ease-out
+        const e = 1 - Math.pow(1 - p, 2)
+        a = anim.ang - 1.0 + e * 2.1
+        reach = 12 + Math.sin(p * Math.PI) * 10
+      } else {
+        // Bidik: senjata lurus ke target, sentak mundur sesaat pas nembak
+        const recoil = p < 0.3 ? (0.3 - p) / 0.3 : 0
+        a = anim.ang
+        reach = 16 - recoil * 7
+      }
+      w.setPosition(h.x + Math.cos(a) * reach, h.y + Math.sin(a) * reach)
+      w.setRotation(a)
+      // Nunjuk ke kiri → sprite kebalik ke atas. FlipY biar tetap tegak.
+      w.setFlipY(Math.abs(Phaser.Math.Angle.Wrap(a)) > Math.PI / 2)
+      w.setDepth(h.depth + 1)
+      return
+    }
+
+    // ===== Idle: pose diam per arah =====
+    w.setOrigin(0.5, 0.5)
+    w.setRotation(0)
+    w.setFlipY(false)
     const dir = h.lastDir
     // Offset tangan per arah. Badan hero selebar ~22px (x 13..35 di frame 48),
     // jadi offset minimal 14px biar senjata ga nimpa dada.
@@ -1956,6 +2001,19 @@ export class GameScene extends Phaser.Scene {
       const crit = Math.random() * 100 < ((h.getData('critChance') as number) ?? 5)
       const finalDmg = crit ? dmg * 2 : dmg
 
+      // Hadap ke musuh waktu nyerang — dulu arah badan cuma ikut gerak, jadi
+      // bisa nebas ke kiri sambil ngadep bawah
+      const aimAng = Phaser.Math.Angle.Between(h.x, h.y, nearest.x, nearest.y)
+      h.lastDir = this.dirFromAngle(aimAng)
+      // State animasi senjata — dibaca updateWeaponSprite() tiap frame.
+      // Melee = ayunan busur, ranged = bidik + sentak mundur.
+      h.setData('atkAnim', {
+        t0: now,
+        dur: atkType === 'ranged' ? 220 : 200,
+        ang: aimAng,
+        kind: atkType === 'ranged' ? 'aim' : 'swing',
+      })
+
       if (atkType === 'ranged') {
         this.fireArrow(h, nearest, finalDmg)
       } else if (aoe > 1) {
@@ -1973,18 +2031,64 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  // Panah — projectile lurus ke target, damage pas kena
+  // Projectile ranged — keluar dari MONCONG senjata (bukan tengah badan),
+  // bentuknya ikut senjata yang dipegang: senpi nembak peluru + kilatan
+  // moncong, selainnya melesatkan panah.
   private fireArrow(h: HeroObj, target: ZombieObj, dmg: number) {
-    const arrow = this.add.circle(h.x, h.y, 3, 0xffe66d, 1).setDepth(7)
-    arrow.setStrokeStyle(1, 0x8b5a2b, 1)
+    const ang = Phaser.Math.Angle.Between(h.x, h.y, target.x, target.y)
+    // Ujung senjata: hero + panjang senjata ke arah bidik
+    const muzzleX = h.x + Math.cos(ang) * 30
+    const muzzleY = h.y + Math.sin(ang) * 30
+    const isGun = this.weaponKey === 'police' || this.weaponKey === 'shotgun'
+
+    if (isGun) {
+      // Kilatan moncong — kuning terang, cepat hilang
+      const flash = this.add.circle(muzzleX, muzzleY, 7, 0xfff2a8, 0.9).setDepth(9)
+      const flash2 = this.add.circle(muzzleX, muzzleY, 3.5, 0xffffff, 1).setDepth(9)
+      this.tweens.add({
+        targets: [flash, flash2],
+        scale: 0.2,
+        alpha: 0,
+        duration: 90,
+        onComplete: () => {
+          flash.destroy()
+          flash2.destroy()
+        },
+      })
+      // Asap tipis
+      const smoke = this.add.circle(muzzleX, muzzleY, 5, 0xb0b0b8, 0.35).setDepth(8)
+      this.tweens.add({
+        targets: smoke,
+        x: muzzleX + Math.cos(ang) * 14,
+        y: muzzleY + Math.sin(ang) * 14,
+        scale: 1.8,
+        alpha: 0,
+        duration: 260,
+        onComplete: () => smoke.destroy(),
+      })
+    }
+
+    // Peluru = garis pendek terang; panah = batang kayu + mata panah
+    const proj = this.add.container(muzzleX, muzzleY).setDepth(7)
+    if (isGun) {
+      proj.add(this.add.rectangle(0, 0, 9, 2, 0xfff2a8, 1))
+      proj.add(this.add.rectangle(-5, 0, 5, 1, 0xffd93d, 0.7))
+    } else {
+      proj.add(this.add.rectangle(-2, 0, 12, 2, 0x8b5a2b, 1))
+      proj.add(this.add.rectangle(5, 0, 4, 3, 0xc8ccd4, 1))
+      proj.add(this.add.rectangle(-7, 0, 3, 4, 0xe8e8e8, 0.9))
+    }
+    proj.setRotation(ang)
+
+    const dist = Phaser.Math.Distance.Between(muzzleX, muzzleY, target.x, target.y)
     this.tweens.add({
-      targets: arrow,
+      targets: proj,
       x: target.x,
       y: target.y,
-      duration: 160,
+      duration: Math.max(70, (dist / (isGun ? 900 : 520)) * 1000),
       ease: 'Linear',
       onComplete: () => {
-        arrow.destroy()
+        proj.destroy()
         if (!target.active) return
         this.applyDamage(target, dmg)
         // Crit warna beda
@@ -2004,13 +2108,22 @@ export class GameScene extends Phaser.Scene {
     const attackY = h.y + Math.sin(ang) * 20
     const slash = this.add.graphics().setDepth(8)
     const wide = targets.length > 1
-    const sweep = { a0: ang - (wide ? 1.1 : 0.8), a1: ang + (wide ? 1.1 : 0.8), rad: wide ? 40 : 26 }
+    // Warna jejak ikut senjata (katana biru es, bat oranye, dst)
+    const trail = Phaser.Display.Color.HexStringToColor(WEAPON_TRAIL[this.weaponKey] ?? '#ffe66d').color
+    // Senjata api dipakai MUKUL (job melee pegang pistol/shotgun): busurnya
+    // pendek & tumpul — gebukan, bukan tebasan panjang. Peluru ga keluar
+    // karena tipe serangan ditentukan job, bukan senjata.
+    const blunt = this.weaponKey === 'police' || this.weaponKey === 'shotgun'
+    const spread = blunt ? 0.42 : wide ? 1.1 : 0.8
+    const reach0 = blunt ? 20 : wide ? 40 : 26
+    const reach1 = blunt ? 26 : wide ? 48 : 34
+    const sweep = { a0: ang - spread, a1: ang + spread, rad: reach0 }
     const draw = () => {
       slash.clear()
-      slash.fillStyle(0xffe66d, wide ? 0.45 : 0.55)
+      slash.fillStyle(trail, blunt ? 0.35 : wide ? 0.45 : 0.55)
       slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.fillPath()
-      slash.lineStyle(2, 0xffffff, 0.5)
+      slash.lineStyle(2, 0xffffff, blunt ? 0.3 : 0.5)
       slash.slice(attackX, attackY, sweep.rad, sweep.a0, sweep.a1, false)
       slash.strokePath()
     }
@@ -2029,10 +2142,10 @@ export class GameScene extends Phaser.Scene {
     })
     this.tweens.add({
       targets: sweep,
-      a0: ang + (wide ? 1.1 : 0.8),
-      a1: ang + (wide ? 2.8 : 2.4),
-      rad: wide ? 48 : 34,
-      duration: 120,
+      a0: ang + spread,
+      a1: ang + spread * (blunt ? 2.2 : 3),
+      rad: reach1,
+      duration: blunt ? 90 : 120,
       ease: 'Quad.easeOut',
       onUpdate: draw,
       onComplete: () => slash.destroy(),
