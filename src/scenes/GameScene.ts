@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { TILE_SIZE, DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, ARMORS, JOBS, loadSave, saveGame, ADVENTURE_BOSS_EVERY, getJob } from '../config'
+import { DISPLAY_TILE, WEAPONS, HEROES, LOCATIONS, ARMORS, JOBS, loadSave, saveGame, ADVENTURE_BOSS_EVERY, getJob } from '../config'
 import type { SaveData } from '../config'
 import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS, LABELS, SPAWN_POINT, EXIT_POINT } from '../maps/jagakarsa_layout'
 import { MusicManager, CHAPTER_MUSIC } from '../audio'
@@ -8,6 +8,7 @@ import { spawnItems, dropCoins, spawnChests } from '../items'
 import type { MapInfo } from '../items'
 import { generateAdventureMap } from '../maps/adventure_gen'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
+import { VEHICLE_KEYS, VEHICLE_SIZES } from '../art/vehicles'
 import { SHOP_ITEMS, buyItem, isOwned, canAfford, getShopItems } from '../shop'
 import { levelFromXp, xpForLevel, statBonus, heroMaxHp, heroDamage } from '../progression'
 import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
@@ -500,21 +501,51 @@ export class GameScene extends Phaser.Scene {
     this.mapWidth = cols * DISPLAY_TILE
     this.mapHeight = rows * DISPLAY_TILE
 
-    // Tema: floor tile, building tile, roof tile, outline color, decor tiles
-    const themes: Record<string, { floor: string; building: string; roof: string; outline: number; decor: string[] }> = {
-      gang: { floor: 'tile_road', building: 'tile_wood', roof: 'tile_roof_red', outline: 0xffd93d, decor: ['tile_tree', 'tile_tree2', 'tile_bush'] },
-      taman: { floor: 'tile_grass', building: 'tile_wood2', roof: 'tile_roof_blue', outline: 0x74c69d, decor: ['tile_tree', 'tile_tree2', 'tile_bush'] },
-      rumah: { floor: 'tile_road', building: 'tile_wood', roof: 'tile_roof_red', outline: 0xffd93d, decor: ['tile_tree', 'tile_bush'] },
-      jalan: { floor: 'tile_road', building: 'tile_wood2', roof: 'tile_roof_blue', outline: 0x74c69d, decor: ['tile_tree', 'tile_tree2', 'tile_bush'] },
-      polisi: { floor: 'tile_road', building: 'tile_wood2', roof: 'tile_roof_blue', outline: 0x74a9ff, decor: ['tile_tree', 'tile_bush'] },
-      sarang: { floor: 'tile_road_dark', building: 'tile_wood', roof: 'tile_roof_red', outline: 0xff5555, decor: ['tile_tree_dark', 'tile_tree_dark'] },
+    // Tema: tanah dasar, jenis aspal, material atap, warna outline, dekor
+    const themes: Record<string, { land: string; road: 'road' | 'road_dark'; roof: string; outline: number; decor: string[] }> = {
+      gang: { land: 'ter_dirt_0', road: 'road', roof: 'roof_genteng_red', outline: 0xffd93d, decor: ['ter_tree_0', 'ter_tree_1', 'ter_bush_0'] },
+      taman: { land: 'ter_grass_0', road: 'road', roof: 'roof_genteng_blue', outline: 0x74c69d, decor: ['ter_tree_0', 'ter_tree_1', 'ter_bush_0'] },
+      rumah: { land: 'ter_dirt_1', road: 'road', roof: 'roof_genteng_red', outline: 0xffd93d, decor: ['ter_tree_0', 'ter_bush_0'] },
+      jalan: { land: 'ter_grass_1', road: 'road', roof: 'roof_seng', outline: 0x74c69d, decor: ['ter_tree_0', 'ter_tree_1', 'ter_bush_0'] },
+      polisi: { land: 'ter_paving_0', road: 'road', roof: 'roof_beton', outline: 0x74a9ff, decor: ['ter_tree_0', 'ter_bush_0'] },
+      sarang: { land: 'ter_grass_dry', road: 'road_dark', roof: 'roof_genteng_brown', outline: 0xff5555, decor: ['ter_tree_dark'] },
     }
     const th = themes[theme] ?? themes.gang
 
-    // Floor dasar — tile road repeat (texture procedural aspal noise, anti kotak2)
-    const roadKeys = theme === 'sarang' ? ROAD_DARK_KEYS : ROAD_KEYS
-    const baseFloor = th.floor.startsWith('road') ? roadKeys[Math.floor(Math.random() * roadKeys.length)] : th.floor
-    this.add.tileSprite(0, 0, this.mapWidth, this.mapHeight, baseFloor).setOrigin(0).setDepth(0)
+    // Tanah dasar — nutup seluruh map (rumput/tanah/paving sesuai tema)
+    this.add.tileSprite(0, 0, this.mapWidth, this.mapHeight, th.land).setOrigin(0).setDepth(0)
+
+    // Aspal HANYA di tile jalan, jadi jalan kebaca sebagai jalan dan sisanya tanah.
+    // BUG lama: `th.floor.startsWith('road')` ga pernah true ('tile_road' diawali
+    // 'tile'), jadi 7 texture aspal procedural di road.ts ga pernah kepakai dan
+    // SELURUH map ketutup satu tile Kenney 16px yang di-stretch 3x.
+    const roadKeys = th.road === 'road_dark' ? ROAD_DARK_KEYS : ROAD_KEYS
+    // Jalan raya = LEBAR minimal 2 tile. Dulu dicek pakai panjang jalur lurus
+    // (`h >= 2 || v >= 2`), padahal gang selebar 1 tile yang memanjang 10 tile
+    // juga lolos — hasilnya SEMUA tile dianggap jalan raya (1988 vs 0 gang),
+    // jadi seluruh map kebanjiran marka + kanstin.
+    const road = (tx: number, ty: number) =>
+      tx >= 0 && ty >= 0 && tx < cols && ty < rows && this.roadMask[ty * cols + tx] === '1'
+    const isMainRoad = (tx: number, ty: number) => {
+      // True kalau ada blok 2x2 penuh aspal yang memuat tile ini
+      for (const [ox, oy] of [[0, 0], [-1, 0], [0, -1], [-1, -1]] as const) {
+        if (road(tx + ox, ty + oy) && road(tx + ox + 1, ty + oy) && road(tx + ox, ty + oy + 1) && road(tx + ox + 1, ty + oy + 1)) {
+          return true
+        }
+      }
+      return false
+    }
+    for (let ty = 0; ty < rows; ty++) {
+      for (let tx = 0; tx < cols; tx++) {
+        if (this.roadMask[ty * cols + tx] !== '1') continue
+        // Gang sempit (1 tile) pakai paving block, jalan raya pakai aspal —
+        // di Jakarta gang emang di-conblock, bukan diaspal bermarka
+        const key = isMainRoad(tx, ty)
+          ? roadKeys[(tx * 7 + ty * 13) % roadKeys.length]
+          : 'ter_paving_0'
+        this.add.image(tx * DISPLAY_TILE, ty * DISPLAY_TILE, key).setOrigin(0).setDepth(0.4)
+      }
+    }
 
     // Variasi floor: bercak rumput/retakan aspal di jalan (isi ruang kosong)
     const floorVariation = this.add.graphics().setDepth(0.5)
@@ -532,34 +563,31 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // Jalan raya vs gang: jalan raya (run ≥2 tile) dapat marka + trotoar + zebra cross,
-    // gang (1 tile) polos gelap biar kelihatan beda
-    const roadRun = (tx: number, ty: number) => {
-      // panjang run horizontal & vertikal lewat tile ini
-      let h = 1
-      for (let x = tx - 1; x >= 0 && this.roadMask[ty * cols + x] === '1'; x--) h++
-      for (let x = tx + 1; x < cols && this.roadMask[ty * cols + x] === '1'; x++) h++
-      let v = 1
-      for (let y = ty - 1; y >= 0 && this.roadMask[y * cols + tx] === '1'; y--) v++
-      for (let y = ty + 1; y < rows && this.roadMask[y * cols + tx] === '1'; y++) v++
-      return { h, v }
-    }
+    // Jalan raya (run ≥2 tile) dapat marka + trotoar + zebra cross.
+    // Gang 1-tile udah pakai paving, ga usah dikasih marka.
     const roadMarks = this.add.graphics().setDepth(0.6)
     const sidewalkG = this.add.graphics().setDepth(0.55)
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
         if (this.roadMask[ty * cols + tx] !== '1') continue
-        const { h, v } = roadRun(tx, ty)
-        const mainRoad = h >= 2 || v >= 2
-        if (!mainRoad) continue // gang 1-tile: polos
+        if (!isMainRoad(tx, ty)) continue
         const up = ty > 0 && this.roadMask[(ty - 1) * cols + tx] === '1'
         const down = ty < rows - 1 && this.roadMask[(ty + 1) * cols + tx] === '1'
         const left = tx > 0 && this.roadMask[ty * cols + tx - 1] === '1'
         const right = tx < cols - 1 && this.roadMask[ty * cols + tx + 1] === '1'
         const x = tx * DISPLAY_TILE
         const y = ty * DISPLAY_TILE
-        // Zebra cross di persimpangan (4 arah)
-        if (up && down && left && right) {
+        // Zebra cross cuma di perempatan BENERAN — jalan di 4 arah TAPI pojoknya
+        // kosong (bentuk plus). Dulu syaratnya cuma "4 arah ada jalan": di area
+        // terbuka hampir semua tile lolos, jadi zebra kegambar di TIAP tile dan
+        // seluruh map jadi kayak grid kotak-kotak pucat.
+        const openCorners = [
+          road(tx - 1, ty - 1),
+          road(tx + 1, ty - 1),
+          road(tx - 1, ty + 1),
+          road(tx + 1, ty + 1),
+        ].filter(Boolean).length
+        if (up && down && left && right && openCorners <= 2) {
           roadMarks.fillStyle(0xffffff, 0.25)
           roadMarks.fillRect(x + 8, y + 8, 12, 5)
           roadMarks.fillRect(x + 8, y + 22, 12, 5)
@@ -567,23 +595,26 @@ export class GameScene extends Phaser.Scene {
           roadMarks.fillRect(x + 28, y + 22, 12, 5)
           continue
         }
-        // Trotoar: garis tepi road yang next ke non-road
-        if (!up && ty > 0) {
-          sidewalkG.fillStyle(0x999999, 0.4)
-          sidewalkG.fillRect(x, y, DISPLAY_TILE, 4)
+        // Trotoar/kanstin di tepi jalan yang nempel non-road.
+        // Dulu cuma balok abu flat 0x999999 — di atas aspal bertekstur jadi
+        // kelihatan kayak grid stiker. Sekarang 2 tone: beton + garis gelap.
+        const curb = (cx: number, cy: number, cw: number, ch: number, horizontal: boolean) => {
+          sidewalkG.fillStyle(0x8f8c82, 0.55)
+          sidewalkG.fillRect(cx, cy, cw, ch)
+          sidewalkG.fillStyle(0xb4b0a4, 0.4)
+          sidewalkG.fillRect(cx, cy, horizontal ? cw : 1, horizontal ? 1 : ch)
+          sidewalkG.fillStyle(0x2a2a2e, 0.35)
+          sidewalkG.fillRect(
+            horizontal ? cx : cx + cw - 1,
+            horizontal ? cy + ch - 1 : cy,
+            horizontal ? cw : 1,
+            horizontal ? 1 : ch
+          )
         }
-        if (!down && ty < rows - 1) {
-          sidewalkG.fillStyle(0x999999, 0.4)
-          sidewalkG.fillRect(x, y + DISPLAY_TILE - 4, DISPLAY_TILE, 4)
-        }
-        if (!left && tx > 0) {
-          sidewalkG.fillStyle(0x999999, 0.4)
-          sidewalkG.fillRect(x, y, 4, DISPLAY_TILE)
-        }
-        if (!right && tx < cols - 1) {
-          sidewalkG.fillStyle(0x999999, 0.4)
-          sidewalkG.fillRect(x + DISPLAY_TILE - 4, y, 4, DISPLAY_TILE)
-        }
+        if (!up && ty > 0) curb(x, y, DISPLAY_TILE, 5, true)
+        if (!down && ty < rows - 1) curb(x, y + DISPLAY_TILE - 5, DISPLAY_TILE, 5, true)
+        if (!left && tx > 0) curb(x, y, 5, DISPLAY_TILE, false)
+        if (!right && tx < cols - 1) curb(x + DISPLAY_TILE - 5, y, 5, DISPLAY_TILE, false)
         // Marka putus-putus — cuma jalan raya
         if (up && down && !left && !right && Math.random() < 0.55) {
           // jalan vertikal → marka horizontal
@@ -622,7 +653,14 @@ export class GameScene extends Phaser.Scene {
         toko: [0x2f5d8c, 0x3a6d9c],
       }
       const roofCol = roofPalettes[type][Math.floor(hR * roofPalettes[type].length)]
-      const roofTile = type === 'sekolah' ? 'tile_roof_blue' : type === 'masjid' ? 'tile_roof_red' : th.roof
+      // Material atap ikut jenis bangunan: sekolah/toko beton, masjid genteng,
+      // warung seng — biar sekilas kelihatan bedanya
+      const roofTile =
+        type === 'sekolah' ? 'roof_beton'
+        : type === 'masjid' ? 'roof_genteng_blue'
+        : type === 'warung' ? 'roof_seng'
+        : type === 'toko' ? 'roof_beton'
+        : th.roof
 
       // Bayangan bawah (kesan 3D, nempel jalan)
       this.add.rectangle(px + 6, py + 8, pw, ph, 0x000000, 0.25).setOrigin(0).setDepth(0.8)
@@ -741,9 +779,13 @@ export class GameScene extends Phaser.Scene {
         const r = Math.random()
         if (r < 0.18) {
           const tile = th.decor[Math.floor(Math.random() * th.decor.length)]
+          // Pohon digambar 64px (lebih tinggi dari tile) biar rimbun & nutupin
+          // sedikit; semak 48px. Origin bawah supaya "berdiri" di tanah.
+          const isTree = tile.includes('tree')
           const img = this.add
-            .image(tx * DISPLAY_TILE + DISPLAY_TILE / 2, ty * DISPLAY_TILE + DISPLAY_TILE / 2, tile)
-            .setScale(DISPLAY_TILE / TILE_SIZE)
+            .image(tx * DISPLAY_TILE + DISPLAY_TILE / 2, ty * DISPLAY_TILE + DISPLAY_TILE - 4, tile)
+            .setOrigin(0.5, 1)
+            .setScale(isTree ? 0.95 : 0.85)
           decorLayer.add(img)
         }
       }
@@ -778,15 +820,9 @@ export class GameScene extends Phaser.Scene {
       this.exitPoint = { x: ex.x * DISPLAY_TILE, y: ex.y * DISPLAY_TILE }
     }
 
-    // Kendaraan decor: mobil/motor/sepeda parkir di tile non-road dekat jalan
-    const vehicleKeys = ['vehicle_car_red', 'vehicle_car_blue', 'vehicle_car_yellow', 'vehicle_motor', 'vehicle_bike']
-    const vehicleSizes: Record<string, { w: number; h: number }> = {
-      vehicle_car_red: { w: 28, h: 16 },
-      vehicle_car_blue: { w: 28, h: 16 },
-      vehicle_car_yellow: { w: 28, h: 16 },
-      vehicle_motor: { w: 14, h: 16 },
-      vehicle_bike: { w: 16, h: 14 },
-    }
+    // Kendaraan decor: mobil/angkot/bajaj/motor/sepeda parkir di pinggir jalan
+    const vehicleKeys = VEHICLE_KEYS
+    const vehicleSizes = VEHICLE_SIZES
     const nearRoad = (tx: number, ty: number) => {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {

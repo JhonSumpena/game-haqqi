@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
-import { generateVehicleTextures } from '../sprites'
+import { generateVehicleTexturesHD } from '../art/vehicles'
+import { generateTerrainTextures } from '../art/terrain'
 import { generateEnemyAtlases } from '../art/enemies'
 import { generateNpcTexturesHD } from '../art/npc'
 import { generateBaseHeroAtlases, generateHeroPortrait, drawArmorIconTorso, ARMOR_IDS } from '../art/hero_hd'
@@ -28,27 +29,9 @@ export class BootScene extends Phaser.Scene {
       this.load.audio(cfg.key, cfg.file)
     }
 
-    // Tile Kenney Roguelike Modern City (16x16)
-    this.load.image('tile_road', 'assets/kenney_roguelike-modern-city/Tiles/tile_0016.png')
-    this.load.image('tile_road_dark', 'assets/kenney_roguelike-modern-city/Tiles/tile_0008.png')
-    this.load.image('tile_grass', 'assets/kenney_roguelike-modern-city/Tiles/tile_0853.png')
-    this.load.image('tile_wood', 'assets/kenney_roguelike-modern-city/Tiles/tile_0000.png')
-    this.load.image('tile_wood2', 'assets/kenney_roguelike-modern-city/Tiles/tile_0001.png')
-
-    // Tile urban pack (Kenney RPG Urban — 16x16, detail Jakarta)
-    // Rumah: atap merah (tile_0343) & biru (tile_0170)
-    this.load.image('tile_roof_red', 'assets/kenney_rpg-urban-pack/Tiles/tile_0343.png')
-    this.load.image('tile_roof_blue', 'assets/kenney_rpg-urban-pack/Tiles/tile_0170.png')
-    // Pohon & semak ASLI (roguelike pack) — urban pack tile_0002/0003/0030 ternyata AIR (teal)
-    this.load.image('tile_tree', 'assets/kenney_roguelike-modern-city/Tiles/tile_1003.png')
-    this.load.image('tile_tree2', 'assets/kenney_roguelike-modern-city/Tiles/tile_1018.png')
-    this.load.image('tile_bush', 'assets/kenney_roguelike-modern-city/Tiles/tile_0926.png')
-    // Pohon kering (tema sarang zombie)
-    this.load.image('tile_tree_dark', 'assets/kenney_roguelike-modern-city/Tiles/tile_1002.png')
-    // Tanah/dirt
-    this.load.image('tile_dirt', 'assets/kenney_rpg-urban-pack/Tiles/tile_0382.png')
-    // Pagar
-    this.load.image('tile_fence', 'assets/kenney_rpg-urban-pack/Tiles/tile_0001.png')
+    // Tile Kenney 16x16 (aspal/rumput/atap/pohon) udah ga di-load lagi —
+    // semuanya digantikan texture procedural 48x48 di art/terrain.ts & road.ts.
+    // Yang lama cuma 16px di-stretch 3x, jadi buram di sebelah sprite 48px.
 
     // Gambar menu + karakter (asset user)
     this.load.image('lobby_bg', 'assets/img/lobby.png')
@@ -71,8 +54,10 @@ export class BootScene extends Phaser.Scene {
     generateEnemyAtlases(this)
     // NPC HD: Bang Ape (toko) & Mang DODO (ganti job)
     generateNpcTexturesHD(this)
-    // Kendaraan decor (mobil, motor, sepeda)
-    generateVehicleTextures(this)
+    // Kendaraan HD (mobil, angkot, bajaj, motor, sepeda)
+    generateVehicleTexturesHD(this)
+    // Terrain & material bangunan HD (rumput, tanah, paving, genteng, seng, beton, pohon)
+    generateTerrainTextures(this)
     // Sprite item healing (procedural — gerobak cimol, es teler, dll)
     generateItemTextures(this)
     // Koin emas

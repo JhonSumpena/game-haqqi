@@ -45,8 +45,11 @@ function makeRoad(
     for (let x = 0; x < SIZE; x++) {
       // Noise halus ±6 per channel
       const n = (r() - 0.5) * 12
-      // Bercak gelap besar (aspal lama)
-      const blob = Math.sin(x * 0.35 + seed) * Math.cos(y * 0.3 + seed * 0.7)
+      // Bercak gelap besar (aspal lama). Frekuensinya dipilih supaya pas
+      // 3 & 2 siklus penuh dalam 48px — kalau ga, polanya kepotong di tepi
+      // dan sambungan antar-tile kelihatan.
+      const blob =
+        Math.sin((x * 3 * Math.PI * 2) / SIZE + seed) * Math.cos((y * 2 * Math.PI * 2) / SIZE + seed * 0.7)
       const blobAmt = blob > 0.75 ? -8 : blob < -0.75 ? 6 : 0
       const i = (y * SIZE + x) * 4
       img.data[i] = Math.max(0, Math.min(255, base.r + n + blobAmt))
@@ -57,46 +60,66 @@ function makeRoad(
   }
   ctx.putImageData(img, 0, 0)
 
+  // Semua detail digambar 9x (offset -SIZE, 0, +SIZE di kedua sumbu) supaya
+  // yang kelewat tepi muncul lagi di sisi seberang → texture nyambung waktu
+  // di-tile. Tanpa ini batas antar-tile aspal kelihatan jadi kotak-kotak.
+  const wrapped = (fn: (dx: number, dy: number) => void) => {
+    for (const dx of [-SIZE, 0, SIZE]) for (const dy of [-SIZE, 0, SIZE]) fn(dx, dy)
+  }
+
   // Retakan — garis tipis gelap melengkung
   for (let c = 0; c < opts.cracks; c++) {
-    let x = Math.floor(r() * SIZE)
-    let y = Math.floor(r() * SIZE)
+    const sx = Math.floor(r() * SIZE)
+    const sy = Math.floor(r() * SIZE)
     const len = 8 + Math.floor(r() * 14)
+    const steps: [number, number][] = []
+    let cx = sx
+    let cy = sy
+    for (let i = 0; i < len; i++) {
+      cx += Math.floor(r() * 3) - 1
+      cy += Math.floor(r() * 3) - 1
+      steps.push([cx, cy])
+    }
     ctx.strokeStyle = `rgb(${dark.r},${dark.g},${dark.b})`
     ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    for (let i = 0; i < len; i++) {
-      x += Math.floor(r() * 3) - 1
-      y += Math.floor(r() * 3) - 1
-      ctx.lineTo(x, y)
-    }
-    ctx.stroke()
+    wrapped((dx, dy) => {
+      ctx.beginPath()
+      ctx.moveTo(sx + dx, sy + dy)
+      for (const [px, py] of steps) ctx.lineTo(px + dx, py + dy)
+      ctx.stroke()
+    })
   }
 
   // Lubang — lingkaran gelap dengan pinggir
   for (let p = 0; p < opts.potholes; p++) {
-    const x = Math.floor(r() * (SIZE - 8)) + 4
-    const y = Math.floor(r() * (SIZE - 8)) + 4
+    const x = Math.floor(r() * SIZE)
+    const y = Math.floor(r() * SIZE)
     const rad = 2 + Math.floor(r() * 3)
-    ctx.fillStyle = `rgba(${dark.r},${dark.g},${dark.b},0.85)`
-    ctx.beginPath()
-    ctx.arc(x, y, rad, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = `rgba(${dark.r},${dark.g},${dark.b},0.4)`
-    ctx.beginPath()
-    ctx.arc(x, y, rad + 1, 0, Math.PI * 2)
-    ctx.fill()
+    wrapped((dx, dy) => {
+      ctx.fillStyle = `rgba(${dark.r},${dark.g},${dark.b},0.4)`
+      ctx.beginPath()
+      ctx.arc(x + dx, y + dy, rad + 1, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = `rgba(${dark.r},${dark.g},${dark.b},0.85)`
+      ctx.beginPath()
+      ctx.arc(x + dx, y + dy, rad, 0, Math.PI * 2)
+      ctx.fill()
+    })
   }
 
   // Bercak oli — gelap glossy
   for (let o = 0; o < opts.oil; o++) {
-    const x = Math.floor(r() * (SIZE - 12)) + 6
-    const y = Math.floor(r() * (SIZE - 12)) + 6
-    ctx.fillStyle = 'rgba(20,20,25,0.35)'
-    ctx.beginPath()
-    ctx.ellipse(x, y, 4 + r() * 3, 2 + r() * 2, r() * Math.PI, 0, Math.PI * 2)
-    ctx.fill()
+    const x = Math.floor(r() * SIZE)
+    const y = Math.floor(r() * SIZE)
+    const rx = 4 + r() * 3
+    const ry = 2 + r() * 2
+    const rot = r() * Math.PI
+    wrapped((dx, dy) => {
+      ctx.fillStyle = 'rgba(20,20,25,0.35)'
+      ctx.beginPath()
+      ctx.ellipse(x + dx, y + dy, rx, ry, rot, 0, Math.PI * 2)
+      ctx.fill()
+    })
   }
 
   canvas.refresh()
@@ -105,14 +128,18 @@ function makeRoad(
 
 export function generateRoadTextures(scene: Phaser.Scene) {
   if (scene.textures.exists('road_0')) return
-  // Aspal normal — 4 varian
-  makeRoad(scene, 'road_0', 11, { base: '#3d4045', dark: '#2a2c30', cracks: 4, potholes: 2, oil: 2 })
-  makeRoad(scene, 'road_1', 23, { base: '#404348', dark: '#2c2e33', cracks: 6, potholes: 3, oil: 3 })
-  makeRoad(scene, 'road_2', 37, { base: '#3a3d42', dark: '#27292d', cracks: 3, potholes: 1, oil: 4 })
-  makeRoad(scene, 'road_3', 51, { base: '#43464b', dark: '#2f3136', cracks: 5, potholes: 4, oil: 2 })
+  // Aspal normal — 4 varian. Warna dasarnya SENGAJA sama persis; yang beda
+  // cuma kepadatan retak/lubang/oli. Dulu tiap varian base-nya beda ~6 level,
+  // jadi pas ditaruh bersebelahan kelihatan belang kotak-kotak.
+  const ASPAL = { base: '#3e4146', dark: '#2b2d31' }
+  makeRoad(scene, 'road_0', 11, { ...ASPAL, cracks: 4, potholes: 2, oil: 2 })
+  makeRoad(scene, 'road_1', 23, { ...ASPAL, cracks: 6, potholes: 3, oil: 3 })
+  makeRoad(scene, 'road_2', 37, { ...ASPAL, cracks: 3, potholes: 1, oil: 4 })
+  makeRoad(scene, 'road_3', 51, { ...ASPAL, cracks: 5, potholes: 4, oil: 2 })
   // Aspal gelap (sarang zombie)
-  makeRoad(scene, 'road_dark_0', 67, { base: '#2e3034', dark: '#1e2023', cracks: 6, potholes: 4, oil: 3 })
-  makeRoad(scene, 'road_dark_1', 83, { base: '#33353a', dark: '#222428', cracks: 5, potholes: 3, oil: 4 })
+  const GELAP = { base: '#303236', dark: '#202225' }
+  makeRoad(scene, 'road_dark_0', 67, { ...GELAP, cracks: 6, potholes: 4, oil: 3 })
+  makeRoad(scene, 'road_dark_1', 83, { ...GELAP, cracks: 5, potholes: 3, oil: 4 })
   // Tanah/kering (variasi pinggir)
   makeRoad(scene, 'road_dirt', 97, { base: '#6b5a3e', dark: '#4a3e2a', cracks: 8, potholes: 5, oil: 0 })
 }
