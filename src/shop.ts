@@ -6,6 +6,8 @@ export interface ShopItem {
   name: string
   desc: string
   price: number
+  // Emoji lama — TIDAK dipakai lagi buat tampilan (toko sekarang pakai sprite
+  // senjata/armor asli + ikon pixel). Disimpan cuma buat referensi isi toko.
   emoji: string
   // tipe: weapon | armor | cosmetic | food
   type: 'weapon' | 'armor' | 'cosmetic' | 'food'

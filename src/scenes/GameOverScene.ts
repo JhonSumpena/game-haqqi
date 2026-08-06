@@ -16,7 +16,7 @@ export class GameOverScene extends Phaser.Scene {
     bg.fillRect(0, 0, width, height)
 
     this.add
-      .text(width / 2, height * 0.3, 'KAMU TERTANGKAP ZOMBIE! 🧟', {
+      .text(width / 2, height * 0.3, 'KAMU TERTANGKAP ZOMBIE!', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.13, 0.06)}px`,
         color: '#e74c3c',
@@ -35,7 +35,7 @@ export class GameOverScene extends Phaser.Scene {
       .setOrigin(0.5)
 
     const retryBtn = this.add
-      .text(width / 2, height * 0.62, '🔄 COBA LAGI', {
+      .text(width / 2, height * 0.62, 'COBA LAGI', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.08, 0.04)}px`,
         color: '#1a1a2e',
@@ -53,7 +53,7 @@ export class GameOverScene extends Phaser.Scene {
     })
 
     const menuBtn = this.add
-      .text(width / 2, height * 0.78, '🏠 KE MENU', {
+      .text(width / 2, height * 0.78, 'KE MENU', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.055, 0.028)}px`,
         color: '#a8dadc',

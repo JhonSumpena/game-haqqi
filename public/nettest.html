@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tes Jaringan Co-op — Haqi Game</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #14142a; color: #e8e8f0;
+         margin: 0; padding: 16px; line-height: 1.5; }
+  h1 { font-size: 19px; margin: 0 0 4px; color: #ffd93d; }
+  .sub { color: #9a9ab0; font-size: 13px; margin-bottom: 16px; }
+  .card { background: #1e2036; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  button { background: #2ecc71; border: 0; border-radius: 9px; color: #06210f;
+           font-size: 16px; font-weight: 700; padding: 13px 18px; cursor: pointer; margin-right: 8px; }
+  button.alt { background: #8e44ad; color: #fff; }
+  input { font-size: 22px; padding: 10px; width: 130px; border-radius: 9px;
+          border: 2px solid #3a3d55; background: #10111f; color: #fff; letter-spacing: 3px; text-align: center; }
+  #code { font-size: 40px; font-weight: 800; color: #ffd93d; letter-spacing: 8px; }
+  .ok { color: #74c69d; } .bad { color: #ff6b6b; } .warn { color: #ffd93d; }
+  pre { background: #0d0e1a; padding: 10px; border-radius: 8px; font-size: 12px;
+        max-height: 42vh; overflow: auto; white-space: pre-wrap; margin: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<h1>Tes Jaringan Co-op</h1>
+<div class="sub">Halaman ini TIDAK memakai kode game. Kalau di sini gagal juga,
+berarti masalahnya jaringan/browser — bukan game-nya.</div>
+
+<div class="card">
+  <b>Langkah 1 — cek perangkat ini</b>
+  <div id="probe" style="margin-top:8px">menunggu…</div>
+</div>
+
+<div class="card">
+  <b>Langkah 2 — sambungkan dua perangkat</b>
+  <div class="row" style="margin-top:10px">
+    <button id="bHost">Jadi HOST</button>
+    <button class="alt" id="bJoin">Jadi CLIENT</button>
+  </div>
+  <div id="hostBox" style="display:none;margin-top:12px">
+    Kode ruang: <div id="code">····</div>
+  </div>
+  <div id="joinBox" style="display:none;margin-top:12px" class="row">
+    <input id="inCode" placeholder="0000" inputmode="numeric" maxlength="4" />
+    <button id="bGo">Sambung</button>
+  </div>
+</div>
+
+<div class="card">
+  <b>Log</b>
+  <pre id="log">siap.</pre>
+</div>
+
+<script type="module">
+import Peer from 'https://esm.sh/peerjs@1.5.5';
+
+const ICE = { iceServers: [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+]};
+
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+let lines = [];
+const log = (m, cls) => {
+  const t = new Date().toLocaleTimeString('id-ID');
+  lines.push(`[${t}] ${m}`);
+  logEl.innerHTML = lines.slice(-40).map(l => cls ? `<span class="${cls}">${l}</span>` : l).join('\n');
+  logEl.scrollTop = logEl.scrollHeight;
+};
+
+// ---- Langkah 1: bisa ga perangkat ini ngumpulin kandidat ICE ----
+(async () => {
+  const tipe = new Set(); let n = 0;
+  const pc = new RTCPeerConnection(ICE);
+  await new Promise((res) => {
+    pc.onicecandidate = (e) => { if (!e.candidate) return res(); n++; if (e.candidate.type) tipe.add(e.candidate.type); };
+    pc.createDataChannel('p');
+    pc.createOffer().then(o => pc.setLocalDescription(o));
+    setTimeout(res, 6000);
+  });
+  pc.close();
+  const el = $('probe');
+  if (n === 0) {
+    el.className = 'bad';
+    el.innerHTML = '❌ 0 kandidat ICE.<br>WebRTC diblokir di perangkat ini — biasanya extension privasi (uBlock “Prevent WebRTC leak”), VPN, atau kebijakan jaringan. Coba jendela Incognito tanpa extension.';
+  } else {
+    el.className = 'ok';
+    el.textContent = `✓ ${n} kandidat (${[...tipe].join(', ')}) — WebRTC jalan di perangkat ini.`;
+  }
+  log(`probe lokal: ${n} kandidat [${[...tipe].join(',')}]`, n ? 'ok' : 'bad');
+})();
+
+// ---- Langkah 2 ----
+const watch = (pc, sisi) => {
+  const tipe = new Set();
+  pc.addEventListener('icecandidate', (e) => { if (e.candidate?.type) tipe.add(e.candidate.type); });
+  pc.addEventListener('iceconnectionstatechange', () => {
+    const s = pc.iceConnectionState;
+    log(`${sisi} ICE: ${s} | kandidat sendiri: ${[...tipe].join(',') || 'NOL'}`,
+        s === 'connected' || s === 'completed' ? 'ok' : s === 'failed' ? 'bad' : '');
+  });
+  setTimeout(async () => {
+    const L = [], R = [];
+    let pasangan = '(tidak ada pasangan terpilih)';
+    try {
+      const stats = await pc.getStats();
+      stats.forEach(r => {
+        // Alamat .local = mDNS. Kalau lawan cuma kirim itu dan multicast
+        // diblokir router, kandidatnya sampai tapi ga bisa di-resolve.
+        const d = `${r.candidateType}/${r.protocol || '?'} ${r.address || r.ip || '?'}`;
+        if (r.type === 'local-candidate') L.push(d);
+        if (r.type === 'remote-candidate') R.push(d);
+        if (r.type === 'candidate-pair' && r.state) {
+          if (r.nominated || r.state === 'succeeded') pasangan = `${r.state}${r.nominated ? ' (nominated)' : ''}`;
+        }
+      });
+    } catch {}
+    log(`${sisi} LOKAL (${L.length}): ${L.join(' | ') || '-'}`);
+    log(`${sisi} DARI LAWAN (${R.length}): ${R.join(' | ') || '-'}`, R.length ? '' : 'bad');
+    log(`${sisi} pasangan: ${pasangan}`, pasangan.includes('succeeded') ? 'ok' : 'bad');
+    const mdns = R.some(x => x.includes('.local'));
+    if (mdns) log('→ lawan pakai alamat .local (mDNS). Kalau router blokir multicast, ini ga bisa dipakai.', 'warn');
+    if (R.length && !R.some(x => x.startsWith('host'))) {
+      log('→ lawan TIDAK kirim kandidat host/LAN — cuma jalur publik. Butuh hairpin NAT atau TURN.', 'warn');
+    }
+  }, 12000);
+};
+
+const attach = (conn, sisi) => {
+  const iv = setInterval(() => {
+    if (conn.peerConnection) { clearInterval(iv); watch(conn.peerConnection, sisi); }
+  }, 100);
+};
+
+$('bHost').onclick = () => {
+  $('hostBox').style.display = 'block'; $('joinBox').style.display = 'none';
+  const code = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+  const peer = new Peer(`nettest_${code}_0`, { config: ICE });
+  peer.on('open', (id) => { $('code').textContent = code; log(`HOST siap, id=${id}`, 'ok'); });
+  peer.on('error', (e) => log(`HOST error: ${e.type} — ${e.message}`, 'bad'));
+  peer.on('connection', (conn) => {
+    log(`HOST: ada yang masuk (${conn.peer})`, 'ok');
+    attach(conn, 'HOST');
+    conn.on('open', () => { log('HOST: channel TERBUKA ✅ — koneksi berhasil', 'ok'); conn.send('halo dari host'); });
+    conn.on('data', (d) => log(`HOST terima: ${d}`, 'ok'));
+    conn.on('error', (e) => log(`HOST conn error: ${e}`, 'bad'));
+  });
+};
+
+$('bJoin').onclick = () => {
+  $('joinBox').style.display = 'flex'; $('hostBox').style.display = 'none';
+};
+
+$('bGo').onclick = () => {
+  const code = ($('inCode').value || '').replace(/\D/g, '').padStart(4, '0').slice(0, 4);
+  const peer = new Peer(`nettest_c_${Math.random().toString(36).slice(2, 9)}`, { config: ICE });
+  peer.on('open', () => {
+    log(`CLIENT siap, menghubungi ruang ${code}…`);
+    const conn = peer.connect(`nettest_${code}_0`, { reliable: true });
+    attach(conn, 'CLIENT');
+    conn.on('open', () => { log('CLIENT: channel TERBUKA ✅ — koneksi berhasil', 'ok'); conn.send('halo dari client'); });
+    conn.on('data', (d) => log(`CLIENT terima: ${d}`, 'ok'));
+    conn.on('error', (e) => log(`CLIENT conn error: ${e}`, 'bad'));
+    setTimeout(() => { if (!conn.open) log('CLIENT: 20 detik belum terbuka — lihat ringkasan di atas', 'bad'); }, 20000);
+  });
+  peer.on('error', (e) => log(`CLIENT error: ${e.type} — ${e.message}`,
+    e.type === 'peer-unavailable' ? 'warn' : 'bad'));
+};
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@ import { StoryScene } from './scenes/StoryScene'
 import { PuzzleScene } from './scenes/PuzzleScene'
 import { GameOverScene } from './scenes/GameOverScene'
 import { WinScene } from './scenes/WinScene'
+import { LobbyScene } from './scenes/LobbyScene'
 import { unlockAudio } from './audio'
 
 // Resolution adaptif per device: rasio internal = rasio layar → NO letterbox.
@@ -43,7 +44,7 @@ const config: Phaser.Types.Core.GameConfig = {
       debug: false,
     },
   },
-  scene: [BootScene, MenuScene, StoryScene, GameScene, PuzzleScene, GameOverScene, WinScene],
+  scene: [BootScene, MenuScene, LobbyScene, StoryScene, GameScene, PuzzleScene, GameOverScene, WinScene],
   render: {
     pixelArt: true,
     antialias: false,

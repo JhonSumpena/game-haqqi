@@ -3,6 +3,33 @@ import { DISPLAY_TILE } from './config'
 import type { BuildingRect } from './maps/jagakarsa_layout'
 import { generateFoodTextures, generateChestTextureHD, generateCoinTextureHD } from './art/food'
 
+// ===== Acak ber-seed =====
+// Co-op: host & client harus menghasilkan tata letak item/chest yang SAMA
+// PERSIS tanpa saling kirim data. Caranya penempatan ga boleh pakai
+// Math.random() (beda tiap mesin), tapi RNG ber-seed dari nomor floor.
+export type Rand = () => number
+
+export function mulberry32(seed: number): Rand {
+  let a = seed >>> 0
+  return () => {
+    a |= 0
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// Fisher-Yates pakai RNG ber-seed — Phaser.Utils.Array.Shuffle pakai
+// Math.random() jadi hasilnya beda di tiap mesin
+function shuffleSeeded<T>(arr: T[], rand: Rand): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  return arr
+}
+
 // Data map aktif — WAJIB dioper dari GameScene. Dulu modul ini import
 // ROAD_MASK/BUILDINGS statis Jagakarsa langsung, jadi di mode adventure
 // (map procedural, ukuran beda) item & chest divalidasi pakai peta yang salah:
@@ -87,21 +114,23 @@ export function spawnItems(
   count: number,
   spawn: { x: number; y: number },
   exit: { x: number; y: number },
-  map: MapInfo
+  map: MapInfo,
+  rand: Rand
 ): Phaser.GameObjects.Image[] {
   const items: Phaser.GameObjects.Image[] = []
   const candidates = collectCandidates(spawn, exit, map)
 
-  // Acak kandidat, ambil count
-  Phaser.Utils.Array.Shuffle(candidates)
+  // Acak kandidat ber-seed, ambil count
+  shuffleSeeded(candidates, rand)
   for (let i = 0; i < Math.min(count, candidates.length); i++) {
     const c = candidates[i]
-    const itemType = ITEM_TYPES[Math.floor(Math.random() * ITEM_TYPES.length)]
+    const itemType = ITEM_TYPES[Math.floor(rand() * ITEM_TYPES.length)]
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
     const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
     const img = scene.add.image(x, y, `item_${itemType.id}`)
     img.setScale(DISPLAY_TILE / 32)
     img.setDepth(7)
+    img.setData('idx', i) // id stabil buat sinkron ambil-item di co-op
     img.setData('itemType', itemType.id)
     img.setData('heal', itemType.heal)
     img.setData('baseY', y)
@@ -115,21 +144,51 @@ export function generateCoinTexture(scene: Phaser.Scene) {
   generateCoinTextureHD(scene)
 }
 
-// Drop koin di posisi zombie mati — overlap player → +gold
+// Batas koin per musuh — host & client HARUS pakai angka yang sama, kalau
+// beda jumlah koinnya ga cocok dan id-nya meleset.
+export const MAX_KOIN_DROP = 8
+
+// Bagi gold ke maksimal 8 koin TANPA ngurangin totalnya. Batasnya cuma soal
+// jumlah sprite di layar (bos bisa drop 20+), jadi sisanya ditumpuk ke koin
+// pertama — bukan dibuang.
+export function bagiKoin(gold: number): { count: number; per: number; lebih: number } {
+  const g = Math.max(0, Math.floor(gold))
+  const count = Math.min(g, MAX_KOIN_DROP)
+  if (count === 0) return { count: 0, per: 0, lebih: 0 }
+  const per = Math.floor(g / count)
+  return { count, per, lebih: g - per * count }
+}
+
+// Drop koin di posisi zombie mati — overlap player → +gold.
+//
+// `idAwal` bikin koin punya identitas yang sama di host & client: koin ke-i
+// dapat id `idAwal + i`, dan sebaran/lontarannya diacak dari id itu (bukan
+// Math.random) supaya dua sisi menggambar koin di titik yang persis sama.
+// Tanpa id, koin yang diambil client ga bisa dicocokkan di host — koinnya
+// tetap nangkring di sana dan bisa diambil ulang.
 export function dropCoins(
   scene: Phaser.Scene,
   x: number,
   y: number,
-  count: number
+  count: number,
+  idAwal = -1,
+  goldPerKoin = 1,
+  lebihDiKoinPertama = 0
 ): Phaser.Physics.Arcade.Image[] {
   const coins: Phaser.Physics.Arcade.Image[] = []
   for (let i = 0; i < count; i++) {
-    const c = scene.physics.add.image(x + Phaser.Math.Between(-10, 10), y + Phaser.Math.Between(-10, 10), 'coin')
+    const id = idAwal >= 0 ? idAwal + i : -1
+    // Seed dikalikan bilangan besar biar id berurutan tetap kasih sebaran beda
+    const r = mulberry32(id >= 0 ? (id * 2654435761) >>> 0 : Math.floor(Math.random() * 0xffffffff))
+    const ox = Math.round(r() * 20) - 10
+    const oy = Math.round(r() * 20) - 10
+    const c = scene.physics.add.image(x + ox, y + oy, 'coin')
     c.setScale(DISPLAY_TILE / 44)
     c.setDepth(7)
-    c.setData('gold', 1)
+    c.setData('gold', goldPerKoin + (i === 0 ? lebihDiKoinPertama : 0))
+    c.setData('coinId', id)
     // Efek lompat kecil — lalu berhenti (drag), ga dikejar-kejar
-    c.setVelocity(Phaser.Math.Between(-60, 60), Phaser.Math.Between(-120, -40))
+    c.setVelocity(Math.round(r() * 120) - 60, -(40 + Math.round(r() * 80)))
     scene.physics.add.existing(c)
     const body = c.body as Phaser.Physics.Arcade.Body
     body.setBounce(0.4)
@@ -153,14 +212,15 @@ export function spawnChests(
   count: number,
   spawn: { x: number; y: number },
   exit: { x: number; y: number },
-  map: MapInfo
+  map: MapInfo,
+  rand: Rand
 ): Phaser.GameObjects.Image[] {
   const chests: Phaser.GameObjects.Image[] = []
   // Texture chest wajib ada — generate dulu kalo belum (bug: chest invisible)
   generateChestTexture(scene)
   const candidates = collectCandidates(spawn, exit, map)
 
-  Phaser.Utils.Array.Shuffle(candidates)
+  shuffleSeeded(candidates, rand)
   for (let i = 0; i < Math.min(count, candidates.length); i++) {
     const c = candidates[i]
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
@@ -168,6 +228,7 @@ export function spawnChests(
     const img = scene.add.image(x, y, 'chest')
     img.setScale(DISPLAY_TILE / 32)
     img.setDepth(7)
+    img.setData('idx', i) // id stabil buat sinkron buka-peti di co-op
     img.setData('chest', true)
     img.setData('opened', false)
     chests.push(img)

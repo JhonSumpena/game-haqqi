@@ -5,6 +5,7 @@ import type { SaveData } from '../config'
 import { version as GAME_VERSION } from '../../package.json'
 import { generateHeroPortrait } from '../art/hero_hd'
 import { topScores, getPlayerName, setPlayerName } from '../leaderboard'
+import { iconKey, iconImg, ICON } from '../art/icons'
 
 // Nama pemain ditampilkan lewat innerHTML — di-escape biar nama aneh
 // (atau nama dari papan skor online nanti) ga bisa nyisipin markup
@@ -78,7 +79,7 @@ export class MenuScene extends Phaser.Scene {
       .setDepth(2)
 
     this.add
-      .text(width / 2, height * 0.34, 'Petualangan di Jakarta Timur 🧟', {
+      .text(width / 2, height * 0.34, 'Petualangan di Jakarta Timur', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.058, 0.03)}px`,
         color: '#e8e8f0',
@@ -98,7 +99,10 @@ export class MenuScene extends Phaser.Scene {
 
     // Tombol — rounded rect semi-transparan (glass), border halus, hover scale
     // desc opsional: teks kecil di bawah tombol (deskripsi mode)
-    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number, desc?: string) => {
+    // `ikon` = key ikon pixel yang ditempel di kiri teks. Dulu di sini emoji
+    // dijadikan bagian dari string tombol — ukuran & bentuknya beda-beda per
+    // OS/font, dan ga nyambung sama gaya pixel game-nya.
+    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number, desc?: string, ikon?: string) => {
       const btnSize = fitFont(text, fs(0.075, 0.038), 'Pixelify Sans', maxW)
       const padX = 30
       const padY = 12
@@ -123,6 +127,14 @@ export class MenuScene extends Phaser.Scene {
         box.strokeRoundedRect(t.x - w / 2, t.y - h / 2, w, h, 12)
       }
       drawBox()
+      if (ikon) {
+        const sz = btnSize * 0.95
+        this.add
+          .image(t.x - t.width / 2 - sz * 0.62, t.y, iconKey(ikon))
+          .setScale(sz / ICON)
+          .setOrigin(0.5)
+          .setDepth(16)
+      }
       t.setDepth(2).setInteractive({ useHandCursor: true })
       t.on('pointerover', () => t.setScale(1.06))
       t.on('pointerout', () => t.setScale(1))
@@ -394,7 +406,7 @@ export class MenuScene extends Phaser.Scene {
       })
 
       // Tombol start + back
-      const startBtn = makeBtn('⚔ MULAI ADVENTURE', height * 0.86, width * 0.7, 0x8e44ad, 0xd9a0ff)
+      const startBtn = makeBtn('MULAI ADVENTURE', height * 0.86, width * 0.7, 0x8e44ad, 0xd9a0ff, undefined, 'sword')
       startBtn.t.setDepth(22)
       startBtn.t.on('pointerdown', () => {
         // Simpan pilihan ke save — merge dengan save lama
@@ -417,7 +429,7 @@ export class MenuScene extends Phaser.Scene {
         MusicManager.stop(this)
         this.scene.start('Game')
       })
-      const backBtn = makeBtn('✕ TUTUP', height * 0.94, width * 0.5, 0xe74c3c, 0xff9a9a)
+      const backBtn = makeBtn('TUTUP', height * 0.94, width * 0.5, 0xe74c3c, 0xff9a9a, undefined, 'cross')
       backBtn.t.setDepth(22)
       backBtn.t.on('pointerdown', () => {
         showCreditBtn()
@@ -437,29 +449,46 @@ export class MenuScene extends Phaser.Scene {
 
     if (save) {
       // Ada save → 2 tombol story: lanjut dari bab tersimpan, atau mulai baru
-      const cont = makeBtn('📖 MODE STORY — LANJUT', height * 0.46, width * 0.82, 0x2ecc71, 0x9dffc8,
-        `Lanjut Bab ${save.chapter + 1} • cerita 8 bab`)
+      const cont = makeBtn('MODE STORY — LANJUT', height * 0.38, width * 0.82, 0x2ecc71, 0x9dffc8,
+        `Lanjut Bab ${save.chapter + 1} • cerita 8 bab`, 'book')
       cont.t.on('pointerdown', () => startStory(save.chapter))
 
-      const fresh = makeBtn('↺ MODE STORY — MULAI BARU', height * 0.6, width * 0.82, 0x27ae60, 0x9dffc8,
-        'Mulai Bab 1 • reset semua progres')
+      const fresh = makeBtn('MODE STORY — MULAI BARU', height * 0.5, width * 0.82, 0x27ae60, 0x9dffc8,
+        'Mulai Bab 1 • reset semua progres', 'book')
       fresh.t.on('pointerdown', () => {
         clearSave()
         startStory(0)
       })
 
       // Adventure — SELALU tersedia di lobby (ga perlu selesai story dulu)
-      const adv = makeBtn('🗺 MODE ADVENTURE', height * 0.76, width * 0.82, 0x8e44ad, 0xd9a0ff,
-        'Endless — floor makin dalam makin susah')
+      const adv = makeBtn('MODE ADVENTURE', height * 0.62, width * 0.82, 0x8e44ad, 0xd9a0ff,
+        'Endless — floor makin dalam makin susah', 'map')
       adv.t.on('pointerdown', () => showAdventurePicker())
+
+      // Co-op online — 2-4 pemain lewat kode ruang
+      const coop = makeBtn('MAIN BERSAMA', height * 0.74, width * 0.82, 0x2ecc71, 0x9dffc8,
+        'Co-op online 2-4 pemain — ajak anak/temen mabar', 'party')
+      coop.t.on('pointerdown', () => {
+        this.sound.play('pickup')
+        MusicManager.stop(this)
+        this.scene.start('Lobby')
+      })
     } else {
-      const start = makeBtn('📖 MODE STORY', height * 0.5, width * 0.82, 0xffd93d, 0xfff3b0,
-        'Cerita 8 bab — buka party & senjata')
+      const start = makeBtn('MODE STORY', height * 0.44, width * 0.82, 0xffd93d, 0xfff3b0,
+        'Cerita 8 bab — buka party & senjata', 'book')
       start.t.on('pointerdown', () => startStory(0))
 
-      const adv = makeBtn('🗺 MODE ADVENTURE', height * 0.72, width * 0.82, 0x8e44ad, 0xd9a0ff,
-        'Endless — floor makin dalam makin susah')
+      const adv = makeBtn('MODE ADVENTURE', height * 0.6, width * 0.82, 0x8e44ad, 0xd9a0ff,
+        'Endless — floor makin dalam makin susah', 'map')
       adv.t.on('pointerdown', () => showAdventurePicker())
+
+      const coop = makeBtn('MAIN BERSAMA', height * 0.76, width * 0.82, 0x2ecc71, 0x9dffc8,
+        'Co-op online 2-4 pemain', 'party')
+      coop.t.on('pointerdown', () => {
+        this.sound.play('pickup')
+        MusicManager.stop(this)
+        this.scene.start('Lobby')
+      })
     }
 
     // Versi
@@ -480,7 +509,7 @@ export class MenuScene extends Phaser.Scene {
       overlay.setInteractive()
 
       this.add
-        .text(width / 2, height * 0.07, 'KREDIT & UCAPAN TERIMA KASIH 🎉', {
+        .text(width / 2, height * 0.07, 'KREDIT & UCAPAN TERIMA KASIH', {
           fontFamily: '"Pixelify Sans", sans-serif',
           fontSize: `${fs(0.08, 0.042)}px`,
           color: '#ffd93d',
@@ -491,19 +520,19 @@ export class MenuScene extends Phaser.Scene {
         .setDepth(31)
 
       const lines = [
-        '🎵  MUSIK',
+        'MUSIK',
         'Lobby — "Signal To Noise" oleh Scott Buckley',
         'Tema lain — CC0 dari OpenGameArt.org',
         '  (mrpoly, skarn23, pauliuw, yd, XCVG)',
         '',
-        '🎨  ASSET GRAFIS',
+        'ASSET GRAFIS',
         'Kenney.nl — RPG Urban Pack,',
         '  Roguelike Modern City, RPG Audio (CC0)',
         '',
-        '👨‍💻  DEVELOPER',
+        'DEVELOPER',
         'Garilla dan team',
         '',
-        '🗣️  TIM GHIBAH',
+        'TIM GHIBAH',
         'Aldo Kumis, Hidayat Kiw, Muzi, Eko cabul',
       ]
 
@@ -527,7 +556,7 @@ export class MenuScene extends Phaser.Scene {
         y += isHeader ? height * 0.062 : height * 0.045
       }
 
-      const closeBtn = makeBtn('✕ TUTUP', height * 0.9, width * 0.5, 0xe74c3c, 0xff9a9a)
+      const closeBtn = makeBtn('TUTUP', height * 0.9, width * 0.5, 0xe74c3c, 0xff9a9a, undefined, 'cross')
       closeBtn.t.setDepth(32)
       closeBtn.box.setDepth(31)
       closeBtn.t.on('pointerdown', () => {
@@ -552,7 +581,8 @@ export class MenuScene extends Phaser.Scene {
         const rows = top.length
           ? top
               .map((e, i) => {
-                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`
+                const medal =
+                  i < 3 ? iconImg(this, `medal${i + 1}`, 20) : `${i + 1}.`
                 const detail =
                   e.mode === 'adventure' ? `Floor ${e.floor}` : `Bab ${e.chapter + 1}`
                 const mine = e.name === me ? ' lb-me' : ''
@@ -567,7 +597,7 @@ export class MenuScene extends Phaser.Scene {
 
         panel.innerHTML = `
           <div id="lb-box">
-            <h2>🏆 Papan Skor</h2>
+            <h2>${iconImg(this, 'trophy', 22)} Papan Skor</h2>
             <div class="lb-sub">Nama kamu: <b>${escapeHtml(me)}</b> — skor tersimpan di browser ini</div>
             ${rows}
             <div class="lb-actions">
@@ -589,12 +619,12 @@ export class MenuScene extends Phaser.Scene {
       document.body.appendChild(panel)
     }
 
-    const lbBtn = makeBtn('🏆 PAPAN SKOR', height * 0.82, width * 0.34, 0x8a6a1a, 0xffd93d)
+    const lbBtn = makeBtn('PAPAN SKOR', height * 0.88, width * 0.34, 0x8a6a1a, 0xffd93d, undefined, 'trophy')
     lbBtn.box.setDepth(21)
     lbBtn.t.setDepth(22)
     lbBtn.t.on('pointerdown', () => showLeaderboard())
 
-    const creditBtn = makeBtn('ℹ KREDIT', height * 0.88, width * 0.3, 0x2c3e50, 0x8fa3b8)
+    const creditBtn = makeBtn('KREDIT', height * 0.95, width * 0.3, 0x2c3e50, 0x8fa3b8, undefined, 'book')
     creditBtn.box.setDepth(21)
     creditBtn.t.setDepth(22)
     creditBtn.t.on('pointerdown', () => showCredits())

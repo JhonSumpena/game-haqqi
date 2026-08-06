@@ -27,7 +27,7 @@ export class PuzzleScene extends Phaser.Scene {
     bg.fillRect(0, 0, width, height)
 
     this.add
-      .text(width / 2, height * 0.12, '🧩 SUSUN PETA', {
+      .text(width / 2, height * 0.12, 'SUSUN PETA', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${Math.max(24, Math.round(height * 0.07))}px`,
         color: '#ffd93d',

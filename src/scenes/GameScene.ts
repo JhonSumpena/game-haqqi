@@ -4,7 +4,8 @@ import type { SaveData } from '../config'
 import { MAP_COLS, MAP_ROWS, ROAD_MASK, BUILDINGS, LABELS, SPAWN_POINT, EXIT_POINT } from '../maps/jagakarsa_layout'
 import { MusicManager, CHAPTER_MUSIC } from '../audio'
 import type { MusicTheme } from '../audio'
-import { spawnItems, dropCoins, spawnChests } from '../items'
+import { spawnItems, dropCoins, spawnChests, mulberry32, bagiKoin } from '../items'
+import type { Rand } from '../items'
 import type { MapInfo } from '../items'
 import { generateAdventureMap } from '../maps/adventure_gen'
 import { ROAD_KEYS, ROAD_DARK_KEYS } from '../road'
@@ -14,12 +15,29 @@ import { levelFromXp, xpForLevel, statBonus, heroMaxHp, heroDamage } from '../pr
 import { submitScore, computeScore, getPlayerName } from '../leaderboard'
 import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
 import { weaponTextureKey, weaponIconKey, armorIconKey, WEAPON_TRAIL } from '../art/weapons'
+import { iconImg, iconKey, ICON } from '../art/icons'
+import { NetHost } from '../net/NetHost'
+import { NetClient } from '../net/NetClient'
+import type { HeroNetState, ZombieNetState, NetEvent, PlayerProfile } from '../net/types'
+import { CULL_RADIUS } from '../net/types'
+import {
+  ENEMY_BY_KEY, enemyName, temaFloor, bossUntukTema, miniUntukTema, kandidatSpawn,
+  TEMA_NAMA, MINION_KEYS, type EnemySpec, type Tema,
+} from '../enemies_data'
 
 // Sprite hero sekarang 48x48 native (dulu 24x24 di-scale 2x) → skala 1:1,
 // ukuran di layar sama persis, tapi detail pixel-nya 4x lipat.
 const HERO_SCALE = DISPLAY_TILE / HERO_FRAME
 
+// Nama tampil musuh dari texture key — dipakai sisi client, yang cuma nerima
+// key lewat snapshot. Dulu semuanya dilabeli "Zombie", jadi Pocong/Tuyul/
+// Kunti dll ga kebedain sama sekali di layar pemain non-host.
+function namaMusuh(key: string): string {
+  return enemyName(key)
+}
+
 interface ZombieObj extends Phaser.Physics.Arcade.Sprite {
+  id: number // net sync id (client render pakai ini)
   hp: number
   maxHp: number
   speed: number
@@ -39,192 +57,14 @@ interface HeroObj extends Phaser.Physics.Arcade.Sprite {
   // Senjata = sprite terpisah yang ngikutin hero, biar ganti senjata instan
   // tanpa regenerate atlas dan tiap senjata punya siluet sendiri
   weaponSpr?: Phaser.GameObjects.Sprite
+  // Net: id pemain di room (0 = host, 1..3 = client) — -1 = hero AI solo
+  netId: number
 }
 
 // Jenis zombie — tiap jenis beda texture, stat, dan ukuran
-interface ZombieType {
-  key: string
-  name: string // label di atas kepala
-  weight: number // peluang spawn relatif
-  minChapter: number // baru muncul dari bab ini
-  hp: number
-  speed: [number, number]
-  damage: number
-  scale: number
-  bodySize: number
-  barW: number // lebar HP bar
-  color: number // warna tint dasar
-  xp: number // XP kasih pas mati
-  gold: [number, number] // range gold drop
-  alpha?: number // hantu transparan
-  atkType?: 'melee' | 'ranged' // ranged = tembak dari jauh (default melee)
-  atkRange?: number // jarak tembak (px)
-  atkCd?: number // cooldown tembak (ms)
-}
-
-const ZOMBIE_TYPES: ZombieType[] = [
-  {
-    key: 'zombie',
-    name: 'Zombie',
-    weight: 5,
-    minChapter: 0,
-    hp: 2,
-    speed: [45, 75],
-    damage: 1,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 26,
-    barW: 26,
-    color: 0x9ad0a5,
-    xp: 8,
-    gold: [1, 2],
-  },
-  {
-    key: 'zombie_runner',
-    name: 'Runner',
-    weight: 2,
-    minChapter: 1,
-    hp: 2,
-    speed: [110, 150],
-    damage: 1,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 24,
-    barW: 22,
-    color: 0xb8d8b0,
-    xp: 10,
-    gold: [1, 2],
-  },
-  {
-    key: 'zombie_brute',
-    name: 'Brute',
-    weight: 1,
-    minChapter: 3,
-    hp: 5,
-    speed: [30, 45],
-    damage: 2,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 34,
-    barW: 40,
-    color: 0x8fb08f,
-    xp: 60,
-    gold: [10, 15],
-  },
-  // ===== Hantu — musuh dari dunia lain =====
-  {
-    key: 'ghost_pocong',
-    name: 'Pocong',
-    weight: 3,
-    minChapter: 1,
-    hp: 3,
-    speed: [50, 80],
-    damage: 1,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 24,
-    barW: 24,
-    color: 0xe8e8f0,
-    xp: 15,
-    gold: [2, 4],
-    alpha: 0.9,
-  },
-  {
-    key: 'ghost_tuyul',
-    name: 'Tuyul',
-    weight: 2,
-    minChapter: 2,
-    hp: 2,
-    speed: [65, 100],
-    damage: 1,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 18,
-    barW: 20,
-    color: 0xc97b4a,
-    xp: 12,
-    gold: [1, 3],
-    alpha: 0.9,
-  },
-  {
-    key: 'ghost_kunti',
-    name: 'Kunti',
-    weight: 2,
-    minChapter: 4,
-    hp: 4,
-    speed: [85, 120],
-    damage: 2,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 22,
-    barW: 22,
-    color: 0xffffff,
-    xp: 25,
-    gold: [3, 6],
-    alpha: 0.85,
-    atkType: 'ranged',
-    atkRange: 180,
-    atkCd: 950,
-  },
-  {
-    key: 'ghost_buto_ijo',
-    name: 'Buto Ijo',
-    weight: 1,
-    minChapter: 5,
-    hp: 8,
-    speed: [30, 45],
-    damage: 3,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 34,
-    barW: 40,
-    color: 0x6fbf6f,
-    xp: 50,
-    gold: [8, 12],
-  },
-  {
-    key: 'ghost_kuyang',
-    name: 'Kuyang',
-    weight: 1,
-    minChapter: 6,
-    hp: 5,
-    speed: [70, 100],
-    damage: 2,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 22,
-    barW: 22,
-    color: 0xd8b4a0,
-    xp: 30,
-    gold: [4, 7],
-    alpha: 0.85,
-    atkType: 'ranged',
-    atkRange: 160,
-    atkCd: 850,
-  },
-  {
-    key: 'ghost_drakula',
-    name: 'Drakula',
-    weight: 1,
-    minChapter: 6,
-    hp: 6,
-    speed: [55, 85],
-    damage: 2,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 24,
-    barW: 26,
-    color: 0x8a5fa8,
-    xp: 35,
-    gold: [5, 8],
-  },
-  {
-    key: 'ghost_vampir',
-    name: 'Vampir',
-    weight: 1,
-    minChapter: 7,
-    hp: 7,
-    speed: [75, 110],
-    damage: 3,
-    scale: DISPLAY_TILE / 48,
-    bodySize: 24,
-    barW: 26,
-    color: 0xc0392b,
-    xp: 45,
-    gold: [6, 10],
-  },
-]
+// Definisi musuh sekarang di src/enemies_data.ts — 35+ jenis, per tier &
+// tema map. Dulu ditulis inline di sini (9 jenis, ~180 baris) dan tiap jenis
+// perlu satu fungsi gambar sendiri di art/enemies.ts.
 
 export class GameScene extends Phaser.Scene {
   private chapter = 0
@@ -277,6 +117,9 @@ export class GameScene extends Phaser.Scene {
   private cosmeticId = 'none'
   private ownedCosmetics: string[] = []
   private coins: Phaser.Physics.Arcade.Image[] = []
+  // Penomoran koin (host yang bagi). Dikirim lewat event 'kill' biar client
+  // bikin koin dengan id yang sama — dasar buat mencoret koin yang diambil.
+  private nextCoinId = 1
   private shopNpc: Phaser.Physics.Arcade.Sprite | null = null
   private shopOpen = false
   private shopNear = false // player dalam radius NPC (anti reopen instan)
@@ -292,6 +135,28 @@ export class GameScene extends Phaser.Scene {
   private adventureHero = 'haqi'
   // Dipakai buat perhitungan poin papan skor
   private kills = 0
+
+  // ===== Net mode — co-op online (host-authoritative) =====
+  private netRole: 'host' | 'client' | null = null
+  private netHost: NetHost | null = null
+  private netClient: NetClient | null = null
+  private myNetId = 0 // netId hero lokal (host = 0)
+  private remoteHeroes: HeroObj[] = [] // hero pemain remote (host side)
+  // Sisa selisih posisi client vs host yang belum dicicil (rekonsiliasi).
+  // Lihat penjelasan lengkap di NetClient.ambilKoreksi.
+  private clientErrX = 0
+  private clientErrY = 0
+  private netEvents: NetEvent[] = [] // event kumpulan buat broadcast snapshot
+  private netSnapshotTimer: Phaser.Time.TimerEvent | null = null
+  private netFloor = 0 // floor aktif (sync ke client lewat event 'floor')
+  private netReady = false // client: snapshot pertama uda masuk
+  private clientZombies: ZombieObj[] = [] // sprite zombie render client
+  private clientMyHero: HeroObj | null = null // hero render milik player (client)
+  private clientOtherHeroes: HeroObj[] = [] // hero render pemain lain (client)
+  private nextZombieId = 1 // id unik zombie — sync ke client via snapshot
+  // Tema map aktif (kampung/kuburan/hutan/goa/kota) — nentuin daftar musuh
+  // yang muncul dan siapa bossnya
+  private tema: Tema = 'kampung'
 
   constructor() {
     super('Game')
@@ -336,9 +201,33 @@ export class GameScene extends Phaser.Scene {
     const computed = levelFromXp(this.xp)
     if (computed > this.level) this.level = computed
 
+    // Net mode — host/client dari registry (LobbyScene yang set)
+    this.netRole = (this.registry.get('netRole') as 'host' | 'client' | null) ?? null
+    this.netHost = (this.registry.get('netHost') as NetHost | null) ?? null
+    this.netClient = (this.registry.get('netClient') as NetClient | null) ?? null
+    // Net = co-op adventure. Floor ditentukan HOST dan disimpan di registry,
+    // bukan di save — registry bertahan lewat scene.restart(), save tidak
+    // ikut ke-update pas pindah floor co-op.
+    //
+    // Dulu di sini client dipaksa `this.floor = 1` TIAP create(). Efeknya:
+    // lewat gate -> host naik ke floor 2 -> client restart -> create() nyetel
+    // balik ke 1 -> snapshot bilang host di 2 -> restart lagi. Floor client
+    // ga pernah naik, jadi map-nya itu-itu terus berapa kali pun lewat gate.
+    // Host juga kena: dia naikin floor lalu restart TANPA nyimpan, jadi
+    // create() baca floor lama dari save dan balik ke map yang sama.
+    if (this.netRole !== null) {
+      this.mode = 'adventure'
+      const dariRegistry = this.registry.get('netFloor') as number | undefined
+      this.floor = Math.max(1, dariRegistry ?? (this.netRole === 'host' ? this.floor : 1))
+      this.netFloor = this.floor
+      this.registry.set('netFloor', this.floor)
+    }
+
     // Cleanup heroes dari run sebelumnya
     this.heroes = []
     this.zombies = []
+    this.remoteHeroes = []
+    this.nextZombieId = 1
     this.hpTexts = []
     this.zombieBars = []
     this.coins = []
@@ -373,9 +262,97 @@ export class GameScene extends Phaser.Scene {
     MusicManager.play(this, musicTheme)
 
     // Spawn player
+    // Net state reset — deteksi netRole uda di atas (sebelum map gen)
+    this.remoteHeroes = []
+    this.netEvents = []
+    this.netReady = false
+    this.clientZombies = []
+    this.clientMyHero = null
+    this.clientOtherHeroes = []
+    this.myNetId = 0
+    this.netFloor = this.floor
+
+    // Client mode — pasang callback snapshot + room closed
+    if (this.netClient) {
+      // Pesan 'start' UDAH nyampe waktu masih di LobbyScene — itu yang bikin
+      // pindah ke sini. Kalau cuma ngandelin callback di bawah, dia ga bakal
+      // kepanggil lagi dan myNetId nyangkut di 0 = netId HOST. Efeknya client
+      // ngerasa hero host itu dirinya: karakter yang muncul punya host, dan
+      // kamera ngikutin host (kelihatan kayak "ga bisa gerak").
+      if (this.netClient.myId >= 0) {
+        this.myNetId = this.netClient.myId
+        this.netReady = true
+      }
+      this.netClient.onStart = (you: number) => {
+        this.myNetId = you
+        this.netReady = true
+      }
+      this.netClient.onRoomClosed = () => {
+        this.registry.remove('netRole')
+        this.registry.remove('netClient')
+        this.scene.start('Lobby')
+      }
+    }
+    // Host mode — spawn hero remote dari profil client yang join
+    if (this.netHost) {
+      this.netHost.eachProfile((netId, prof) => {
+        if (netId === 0) return // host sendiri
+        const heroDef = HEROES.find((h) => h.id === prof.heroId) ?? HEROES[0]
+        const sp = this.titikSpawnNet(netId)
+        // Profil client dipakai apa adanya — job, stat, senjata, level, armor.
+        // Yang penting banget moveSpeed: harus sama persis sama yang dipakai
+        // client buat prediksi, kalau beda hero-nya kelihatan ketahan.
+        const rh = this.createHero(heroDef, sp.x, sp.y, prof)
+        rh.netId = netId
+        rh.setData('netProfile', prof)
+        this.setNamaHero(rh, prof.name)
+        this.remoteHeroes.push(rh)
+        this.heroes.push(rh)
+      })
+      // Host uda siap kirim snapshot dari awal (netId 0 = host)
+      this.netReady = true
+      this.initNetSnapshotTimer()
+      // Kirim daftar nama sekali di awal — client butuh buat label hero
+      this.netEvents.push({ kind: 'names', list: this.daftarNamaNet() })
+
+      // Client ganti job / beli barang / naik level → pasang ke hero-nya di sini
+      this.netHost.onProfile = (netId, prof) => this.terapkanProfilRemote(netId, prof)
+
+      // Client ngambil koin → host yang mencoretnya, lalu kabari semua client
+      // (termasuk yang ngambil — dia udah hapus lokal, jadi tinggal diabaikan).
+      // Kalau koinnya udah keburu diambil orang lain, permintaannya didiamkan.
+      this.netHost.onCoin = (_netId, coinId) => {
+        const sebelum = this.coins.length
+        this.coins = this.coins.filter((c) => {
+          if (((c.getData('coinId') as number) ?? -1) !== coinId) return true
+          c.destroy()
+          return false
+        })
+        if (this.coins.length !== sebelum) this.netEvents.push({ kind: 'coin', id: coinId })
+      }
+
+      // Client minta pindah floor → host naikkan + broadcast (guard gameWon anti dobel)
+      this.netHost.onFloor = (_netId, floor) => {
+        if (this.gameWon) return
+        this.gameWon = true
+        this.floor = Math.max(this.floor + 1, floor)
+        this.netFloor = this.floor
+        this.registry.set('netFloor', this.floor)
+        saveGame(this.buildSave(this.chapter))
+        this.netEvents.push({ kind: 'floor', floor: this.floor })
+        this.sendNetSnapshot() // kirim sebelum restart — netEvents di-reset create()
+        this.scene.restart()
+      }
+    }
+
     // Adventure mode: hero terpilih dari MenuScene picker (solo, ga party)
     const mainHero = this.mode === 'adventure' ? (HEROES.find((h) => h.id === this.adventureHero) ?? HEROES[0]) : HEROES[0]
-    this.player = this.createHero(mainHero, this.spawnPoint.x, this.spawnPoint.y)
+    // Client mulai di titik yang SAMA dengan versi host-nya. Dulu client selalu
+    // spawn di spawnPoint sementara host naruh dia geser 60px — selisih segitu
+    // langsung jadi tarikan di detik-detik pertama main.
+    const spawnKu = this.netRole === 'client' ? this.titikSpawnNet(this.myNetId) : this.spawnPoint
+    this.player = this.createHero(mainHero, spawnKu.x, spawnKu.y)
+    this.player.netId = this.netRole === 'host' ? 0 : this.myNetId
     // Level bonus: HP & damage tambahan dari level
     if (this.level > 1) {
       const bonus = statBonus(this.level)
@@ -385,8 +362,17 @@ export class GameScene extends Phaser.Scene {
     }
     this.heroes.push(this.player)
 
+    // Co-op: label di atas kepala pakai nama PEMAIN, bukan nama karakter —
+    // dua orang bisa milih hero yang sama dan jadi ga kebedain
+    if (this.netRole !== null) this.setNamaHero(this.player, getPlayerName())
+
+    // Client: hero lokal = milik player, sisanya remote (dari snapshot)
+    if (this.netRole === 'client') {
+      this.clientMyHero = this.player
+    }
+
     // Party member: Nafis dari bab 3, Shaka dari bab 7 — TUTORIAL aja, adventure solo
-    if (this.mode !== 'adventure') {
+    if (this.mode !== 'adventure' && !this.netRole) {
       if (this.chapter >= 3) {
         const nafis = HEROES[1]
         const n = this.createHero(nafis, this.spawnPoint.x - 50, this.spawnPoint.y)
@@ -445,18 +431,30 @@ export class GameScene extends Phaser.Scene {
     this.physics.add.collider(this.heroes, this.wallsLayer!)
     this.physics.add.collider(this.heroes, this.vehicleColliders!)
 
-    // Zombie spawn per bab
-    this.spawnZombies(this.chapter)
+    // Tema area — di-set di sini (bukan di spawnZombies) karena client ga
+    // manggil spawnZombies tapi tetap perlu tau dia lagi di area apa.
+    this.tema = this.mode === 'adventure' ? temaFloor(this.floor) : temaFloor(this.chapter + 1)
+    this.tampilkanBannerArea()
 
-    // Item healing jalanan Jakarta (5-8 per bab, random di road)
-    // mapInfo() WAJIB dioper — di adventure map-nya procedural, beda dari Jagakarsa
-    this.items = spawnItems(this, 7 + Math.floor(Math.random() * 4), this.spawnPoint, this.exitPoint, this.mapInfo())
-    // Chest harta karun — 2-3 per map
-    this.chests = spawnChests(this, 2 + Math.floor(Math.random() * 2), this.spawnPoint, this.exitPoint, this.mapInfo())
+    // Musuh: HOST doang (client render dari snapshot).
+    if (this.netRole !== 'client') {
+      this.spawnZombies(this.chapter)
+    }
 
-    // Shop NPC — kakek pedagang di road dekat spawn (jauh dari exit)
-    this.spawnShopNpc()
-    this.spawnDodoNpc()
+    // Item / chest / NPC: dibikin DUA-DUANYA (host & client) pakai RNG
+    // ber-seed, jadi tata letaknya identik tanpa perlu dikirim lewat jaringan.
+    // Dulu client ga bikin sama sekali dan ga dikirimi juga — dunianya kosong:
+    // ga ada makanan, peti, apalagi Bang Ape.
+    {
+      const rItem = this.worldRand(11)
+      const nItem = 7 + Math.floor(rItem() * 4)
+      this.items = spawnItems(this, nItem, this.spawnPoint, this.exitPoint, this.mapInfo(), rItem)
+      const rChest = this.worldRand(29)
+      const nChest = 2 + Math.floor(rChest() * 2)
+      this.chests = spawnChests(this, nChest, this.spawnPoint, this.exitPoint, this.mapInfo(), rChest)
+      this.spawnShopNpc()
+      this.spawnDodoNpc()
+    }
 
     // UI
     this.updateHpUI()
@@ -473,7 +471,19 @@ export class GameScene extends Phaser.Scene {
 
     // Autosave tiap 5 detik. Dulu dicek `time.now % 60 === 0` di update(), tapi
     // time.now itu float ms — modulo-nya praktis ga pernah pas 0, jadi ga pernah jalan.
-    this.time.addEvent({ delay: 5000, loop: true, callback: () => this.persistSave() })
+    // Net: client ga autosave (progress host yang dipake); host tetap save (solo fallback)
+    if (this.netRole !== 'client') {
+      this.time.addEvent({ delay: 5000, loop: true, callback: () => this.persistSave() })
+    }
+
+    // Host: broadcast snapshot tiap 100ms
+    if (this.netHost) {
+      this.netSnapshotTimer = this.time.addEvent({
+        delay: 100,
+        loop: true,
+        callback: () => this.sendNetSnapshot(),
+      })
+    }
 
     this.sound.play('footstep', { volume: 0.05 })
   }
@@ -495,6 +505,14 @@ export class GameScene extends Phaser.Scene {
 
   // Snapshot map aktif buat modul lain (items/chest) — tutorial pakai Jagakarsa,
   // adventure pakai hasil generateAdventureMap()
+  // RNG dunia: penempatan item/chest/NPC harus SAMA di host & client.
+  // Seed-nya dari floor (adventure) atau bab (story) — jangan Math.random(),
+  // karena tiap mesin bakal dapat tata letak beda dan co-op jadi ga sinkron.
+  private worldRand(salt: number): Rand {
+    const basis = this.mode === 'adventure' ? this.floor * 104729 : this.chapter * 7717
+    return mulberry32(basis + salt)
+  }
+
   private mapInfo(): MapInfo {
     return { cols: this.mapCols, rows: this.mapRows, roadMask: this.roadMask, buildings: this.buildings }
   }
@@ -721,7 +739,17 @@ export class GameScene extends Phaser.Scene {
         dome.fillStyle(0x276b42, 1)
         dome.fillRect(px + pw / 2 - domeW / 2, py + ph * 0.3, domeW, domeW / 3)
         this.add.rectangle(px + 4, py + ph * 0.5, 5, 22, 0x4a7a5d, 1).setDepth(1.4)
-        this.add.text(px + pw / 2 + 4, py + ph * 0.3 - 12, '☪', { fontSize: '14px', color: '#ffd93d' }).setOrigin(0.5).setDepth(1.5)
+        // Bulan sabit + bintang digambar, bukan emoji ☪ (bentuknya beda-beda
+        // per OS dan ga nyambung sama gaya pixel)
+        const sabit = this.add.graphics().setDepth(1.5)
+        const scx = px + pw / 2 + 4
+        const scy = py + ph * 0.3 - 13
+        sabit.fillStyle(0xffd93d, 1)
+        sabit.fillCircle(scx, scy, 5)
+        sabit.fillStyle(0x2f7a4d, 1)
+        sabit.fillCircle(scx + 2.5, scy - 1, 4.2)
+        sabit.fillStyle(0xffd93d, 1)
+        sabit.fillCircle(scx + 6, scy - 3, 1.6)
       } else if (type === 'toko') {
         // Papan neon berkedip + pintu kaca
         this.add.rectangle(px + pw / 2, py + ph * 0.72, Math.min(50, pw - 12), 10, 0x111122, 1).setDepth(1.4)
@@ -890,9 +918,9 @@ export class GameScene extends Phaser.Scene {
 
     // POI marker lokasi cerita asli (rumah Gg Garuda, sekolah SMP 258, polsek Bulak Ringin)
     const pois = [
-      { x: 19, y: 34, icon: '🏠', label: 'Rumah Haqi', color: '#ffd93d' },
-      { x: 31, y: 32, icon: '🏫', label: 'SMP 258', color: '#74c69d' },
-      { x: 35, y: 42, icon: '🚔', label: 'Polsek Bulak Ringin', color: '#74a9ff' },
+      { x: 19, y: 34, icon: 'house', label: 'Rumah Haqi', color: '#ffd93d' },
+      { x: 31, y: 32, icon: 'school', label: 'SMP 258', color: '#74c69d' },
+      { x: 35, y: 42, icon: 'vit', label: 'Polsek Bulak Ringin', color: '#74a9ff' },
     ]
     const exitTileX = Math.floor(this.exitPoint.x / DISPLAY_TILE)
     const exitTileY = Math.floor(this.exitPoint.y / DISPLAY_TILE)
@@ -902,7 +930,7 @@ export class GameScene extends Phaser.Scene {
       if (p.x === exitTileX && p.y === exitTileY) return
       const px = p.x * DISPLAY_TILE + DISPLAY_TILE / 2
       const py = p.y * DISPLAY_TILE + DISPLAY_TILE / 2
-      this.add.text(px, py - 4, p.icon, { fontSize: '26px' }).setOrigin(0.5).setDepth(4.5)
+      this.add.image(px, py - 4, iconKey(p.icon)).setScale(26 / ICON).setOrigin(0.5).setDepth(4.5)
       this.add
         .text(px, py + 20, p.label, {
           fontFamily: '"Pixelify Sans", sans-serif',
@@ -980,9 +1008,94 @@ export class GameScene extends Phaser.Scene {
     return { x: pick.x, y: pick.y }
   }
 
-  private createHero(heroDef: (typeof HEROES)[number], x: number, y: number) {
+  // Titik spawn per pemain. Host & client WAJIB pakai rumus yang sama —
+  // kalau beda, hero client mulai meleset dari versi host-nya dan langsung
+  // kena tarikan rekonsiliasi begitu game mulai.
+  private titikSpawnNet(netId: number): { x: number; y: number } {
+    if (netId <= 0) return { x: this.spawnPoint.x, y: this.spawnPoint.y }
+    return {
+      x: this.spawnPoint.x + (netId % 2 === 0 ? -60 : 60),
+      y: this.spawnPoint.y + (netId > 2 ? 60 : -60),
+    }
+  }
+
+  // Profil pemain LOKAL — sumbernya state scene (berubah tiap belanja/level up).
+  // Hero remote punya profilnya sendiri (lihat heroProfile).
+  private profilLokal(): PlayerProfile {
+    return {
+      name: '',
+      heroId: this.adventureHero,
+      jobId: this.jobId,
+      weaponId: this.weaponKey,
+      armorId: this.armorId,
+      cosmeticId: this.cosmeticId,
+      level: this.level,
+      stats: this.stats,
+    }
+  }
+
+  // Profil yang berlaku untuk satu hero.
+  //
+  // Host bikin hero buat tiap client, tapi dulu SEMUA statnya diambil dari
+  // state host — job, stat point, senjata, level. Akibatnya paling kerasa di
+  // moveSpeed: client memprediksi gerak pakai speed-nya sendiri, host
+  // menjalankan hero yang sama pakai speed HOST. Bedanya tetap tiap frame,
+  // jadi rekonsiliasi terus-terusan narik balik dan di layar client kelihatan
+  // "jalan di tempat / ketahan buat maju".
+  private heroProfile(h: HeroObj): PlayerProfile {
+    return (h.getData('prof') as PlayerProfile | undefined) ?? this.profilLokal()
+  }
+
+  // Client: kabari host tiap profil kita berubah.
+  //
+  // Tanpa ini, ganti job di client cuma ngefek di layar sendiri: host tetap
+  // pegang profil dari lobby, jadi damage/range/tipe serangan ga berubah, dan
+  // moveSpeed-nya balik meleset dari prediksi client (hero kerasa ketahan lagi).
+  private kirimProfilKeHost(): void {
+    if (this.netRole !== 'client' || !this.netClient) return
+    this.netClient.sendProfile({
+      ...this.profilLokal(),
+      heroId: this.player?.heroId ?? this.adventureHero,
+    })
+  }
+
+  // Host: profil salah satu client berubah → pasang ulang stat & tampilannya
+  private terapkanProfilRemote(netId: number, prof: PlayerProfile): void {
+    const rh = this.remoteHeroes.find((h) => h.netId === netId)
+    if (!rh) return
+    const lama = rh.getData('prof') as PlayerProfile | undefined
+    rh.setData('prof', prof)
+    rh.setData('netProfile', prof)
+    // Tampilan ikut ganti (armor/kosmetik/senjata), frame dipertahankan biar
+    // animasi jalannya ga ke-reset
+    const key = ensureHeroAtlas(this, rh.heroId, prof.cosmeticId, prof.armorId)
+    const frameIdx = Number(rh.frame.name) || 0
+    rh.setTexture(key)
+    rh.setFrame(frameIdx)
+    rh.weaponSpr?.setTexture(weaponTextureKey(this.senjataProfil(prof)))
+    // Recalc stat semua hero dari profil masing-masing (HP ga di-heal, cuma
+    // dibatasi maxHp baru — ganti job jangan jadi tombol sembuh gratis)
+    this.applyStatsToHeroes()
+    // Kecuali naik level: di sisi pemainnya HP langsung penuh, jadi di sini
+    // harus sama. Kalau tidak, HP-nya kelihatan naik lalu ditarik turun lagi
+    // begitu snapshot host masuk.
+    if (lama && prof.level > lama.level) {
+      rh.hp = rh.maxHp
+      this.updateHpUI()
+    }
+  }
+
+  private senjataProfil(p: PlayerProfile): string {
+    return WEAPONS[p.weaponId] ? p.weaponId : this.weaponKey
+  }
+
+  private createHero(heroDef: (typeof HEROES)[number], x: number, y: number, prof?: PlayerProfile) {
+    // Hero remote menyimpan profilnya sendiri; hero lokal ikut state scene
+    // (biar belanja & level up tetap langsung kepakai).
+    const p = prof ?? this.profilLokal()
+    const wKey = this.senjataProfil(p)
     // Atlas HD di-generate lazy per kombinasi hero × kosmetik × armor
-    const atlasKey = ensureHeroAtlas(this, heroDef.id, this.cosmeticId, this.armorId)
+    const atlasKey = ensureHeroAtlas(this, heroDef.id, p.cosmeticId, p.armorId)
     const spr = this.physics.add.sprite(x, y, atlasKey) as HeroObj
     spr.setScale(HERO_SCALE)
     spr.setCollideWorldBounds(true)
@@ -994,6 +1107,7 @@ export class GameScene extends Phaser.Scene {
     spr.hp = heroDef.hp
     spr.damage = heroDef.damage
     spr.lastDir = 'down'
+    spr.netId = -1
     spr.setFrame(0) // idle frame down
 
     // Name label
@@ -1018,13 +1132,14 @@ export class GameScene extends Phaser.Scene {
     spr.setData('baseDamage', heroDef.damage)
 
     // ===== Job stat mapping — STR/AGI/LUCK/VIT dari job base + stat points =====
-    const job = getJob(this.jobId)
-    const s = this.stats
+    if (prof) spr.setData('prof', prof)
+    const job = getJob(p.jobId)
+    const s = p.stats
     // VIT → HP, STR + senjata → damage (rumus terpusat di progression.ts)
-    const maxHp = heroMaxHp(heroDef.hp, job, s.vit, this.level)
+    const maxHp = heroMaxHp(heroDef.hp, job, s.vit, p.level)
     spr.maxHp = maxHp
     spr.hp = maxHp
-    spr.damage = heroDamage(heroDef.damage, WEAPONS[this.weaponKey].damage, job, s.str, this.level)
+    spr.damage = heroDamage(heroDef.damage, WEAPONS[wKey].damage, job, s.str, p.level)
     // AGI → speed + attack speed (attack cooldown makin kecil)
     const moveSpeed = heroDef.speed + job.baseAgi * 3 + s.agi * 2
     spr.setData('moveSpeed', moveSpeed)
@@ -1038,12 +1153,12 @@ export class GameScene extends Phaser.Scene {
     spr.setData('luckGold', job.baseLuck + s.luck)
     spr.setData('attackType', job.attackType)
     // Ranged attack: panah terbang, damage 80% melee tapi range jauh
-    spr.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
+    spr.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[wKey].range)
     spr.setData('attackDamage', spr.damage)
     spr.setData('aoe', job.aoe)
 
     // Sprite senjata — nempel di tangan, arah & depth diatur di updateWeaponSprite()
-    const wpn = this.add.sprite(x, y, weaponTextureKey(this.weaponKey))
+    const wpn = this.add.sprite(x, y, weaponTextureKey(wKey))
     wpn.setScale(HERO_SCALE)
     wpn.setOrigin(0.5)
     spr.weaponSpr = wpn
@@ -1100,6 +1215,39 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Client: mainkan ayunan senjata SEKARANG walau damage-nya dihitung host.
+  // Tanpa ini, tiap menyerang harus nunggu bolak-balik jaringan dulu baru
+  // ada reaksi di layar — itu yang bikin serangan kerasa berat.
+  private serangVisualClient() {
+    const h = this.player
+    const now = this.time.now
+    if (now < ((h.getData('vfxTimer') as number) ?? 0)) return
+    const range = (h.getData('attackRange') as number) ?? 48
+    let dekat: ZombieObj | null = null
+    let jarak = Infinity
+    for (const z of this.clientZombies) {
+      if (!z.active) continue
+      const d = Phaser.Math.Distance.Between(h.x, h.y, z.x, z.y)
+      if (d < jarak) {
+        jarak = d
+        dekat = z
+      }
+    }
+    if (!dekat || jarak > range + DISPLAY_TILE * 0.6) return
+    h.setData('vfxTimer', now + ((h.getData('attackCd') as number) ?? 700))
+    const ang = Phaser.Math.Angle.Between(h.x, h.y, dekat.x, dekat.y)
+    h.lastDir = this.dirFromAngle(ang)
+    h.setData('atkAnim', {
+      t0: now,
+      dur: h.getData('attackType') === 'ranged' ? 220 : 200,
+      ang,
+      kind: h.getData('attackType') === 'ranged' ? 'aim' : 'swing',
+    })
+    if (h.getData('attackType') !== 'ranged') {
+      this.meleeStrike(h, [dekat], 0, false, true) // true = visual doang
+    }
+  }
+
   // Arah hadap (4 arah) dari sudut radian
   private dirFromAngle(a: number): string {
     const deg = Phaser.Math.RadToDeg(Phaser.Math.Angle.Wrap(a))
@@ -1151,28 +1299,30 @@ export class GameScene extends Phaser.Scene {
     w.setRotation(0)
     w.setFlipY(false)
     const dir = h.lastDir
-    // Offset tangan per arah. Badan hero selebar ~22px (x 13..35 di frame 48),
-    // jadi offset minimal 14px biar senjata ga nimpa dada.
+    // Offset tangan per arah. Ikut siluet chibi: badan cuma 16px (x 16..32 di
+    // frame 48) dan tangannya di x 12..17 / 31..36, jadi tangannya ada di
+    // ~11px dari tengah. Angka lama (15) dari badan versi lebar — senjatanya
+    // jadi ngambang di samping, ga nempel di tangan.
     let ox = 0
-    let oy = 3
+    let oy = 5
     if (dir === 'right') {
       w.setFrame(0)
       w.setFlipX(false)
-      ox = 15
+      ox = 12
     } else if (dir === 'left') {
       w.setFrame(0)
       w.setFlipX(true)
-      ox = -15
+      ox = -12
     } else if (dir === 'up') {
       w.setFrame(1)
       w.setFlipX(false)
-      ox = 13
-      oy = -5
+      ox = 11
+      oy = -3
     } else {
       w.setFrame(2)
       w.setFlipX(false)
-      ox = -14
-      oy = 5
+      ox = -11
+      oy = 6
     }
     w.setPosition(h.x + ox, h.y + oy)
     // Arah 'up' → senjata di belakang badan, selain itu di depan
@@ -1196,7 +1346,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (candidates.length === 0) return
-    const c = candidates[Math.floor(Math.random() * candidates.length)]
+    const c = candidates[Math.floor(this.worldRand(47)() * candidates.length)]
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
     const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
     const npc = this.physics.add.sprite(x, y, 'npc_kakek')
@@ -1218,7 +1368,12 @@ export class GameScene extends Phaser.Scene {
     })
     // Label TOKO
     this.add
-      .text(x, y - DISPLAY_TILE, '🛒 TOKO', {
+      .image(x - this.fs(0.032, 0.016), y - DISPLAY_TILE, iconKey('cart'))
+      .setScale(this.fs(0.034, 0.017) / ICON)
+      .setOrigin(0.5)
+      .setDepth(60)
+    this.add
+      .text(x + this.fs(0.014, 0.007), y - DISPLAY_TILE, 'TOKO', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${this.fs(0.034, 0.017)}px`,
         color: '#ffd93d',
@@ -1250,7 +1405,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     if (candidates.length === 0) return
-    const c = candidates[Math.floor(Math.random() * candidates.length)]
+    const c = candidates[Math.floor(this.worldRand(83)() * candidates.length)]
     const x = c.tx * DISPLAY_TILE + DISPLAY_TILE / 2
     const y = c.ty * DISPLAY_TILE + DISPLAY_TILE / 2
     const npc = this.physics.add.sprite(x, y, 'npc_dodo')
@@ -1271,7 +1426,12 @@ export class GameScene extends Phaser.Scene {
     })
     // Label GANTI JOB
     this.add
-      .text(x, y - DISPLAY_TILE, '🔄 JOB', {
+      .image(x - this.fs(0.03, 0.015), y - DISPLAY_TILE, iconKey('refresh'))
+      .setScale(this.fs(0.034, 0.017) / ICON)
+      .setOrigin(0.5)
+      .setDepth(60)
+    this.add
+      .text(x + this.fs(0.012, 0.006), y - DISPLAY_TILE, 'JOB', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${this.fs(0.034, 0.017)}px`,
         color: '#2ecc71',
@@ -1310,17 +1470,18 @@ export class GameScene extends Phaser.Scene {
       const afford = canAfford(it, gold)
       const disabled = owned || !afford
       const lockTag = !owned && (it.minLevel ?? 0) > this.level ? `<small style="color:#ffd93d">Lv.${it.minLevel}+</small>` : ''
-      // Senjata & armor pakai sprite aslinya, bukan emoji — biar bedanya kebaca
-      const iconKey =
+      // Senjata & armor pakai SPRITE aslinya (bedanya paling kebaca di sana);
+      // makanan & kosmetik pakai ikon pixel. Ga ada emoji lagi.
+      const texKey =
         it.type === 'weapon' ? weaponIconKey(it.value) : it.type === 'armor' ? armorIconKey(it.value) : null
-      const iconUrl = iconKey ? this.textureDataUrl(iconKey) : null
-      const iconHtml = iconUrl
-        ? `<img class="shop-icon" src="${iconUrl}" alt="" />`
-        : `<span class="shop-emoji">${it.emoji}</span>`
+      const texUrl = texKey ? this.textureDataUrl(texKey) : null
+      const iconHtml = texUrl
+        ? `<img class="shop-icon" src="${texUrl}" alt="" />`
+        : iconImg(this, it.type === 'food' ? 'food' : 'shirt', 30)
       return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
         ${iconHtml}
         <span class="shop-info"><b>${it.name}</b> ${lockTag}<br/><small>${it.desc}</small></span>
-        <span class="shop-price">${owned ? '✔ DIMILIKI' : `💰 ${it.price}`}</span>
+        <span class="shop-price">${owned ? `${iconImg(this, 'check', 15)} DIMILIKI` : `${iconImg(this, 'coin', 15)} ${it.price}`}</span>
       </div>`
     }).join('')
     panel.innerHTML = `
@@ -1374,9 +1535,9 @@ export class GameScene extends Phaser.Scene {
       const rows = JOBS.map(
         (j) => `
         <div class="shop-row" data-job="${j.id}" style="${j.id === job.id ? 'border:2px solid #2ecc71;' : ''}">
-          <span class="shop-emoji">${j.id === 'fighter' ? '👊' : j.id === 'assassin' ? '🗡️' : '🏹'}</span>
+          ${iconImg(this, j.id === 'fighter' ? 'str' : j.id === 'assassin' ? 'sword' : 'agi', 26)}
           <span class="shop-info"><b>${j.name}</b><br/><small>${j.desc}</small></span>
-          <span class="shop-price">${j.id === job.id ? '✔ AKTIF' : 'PILIH'}</span>
+          <span class="shop-price">${j.id === job.id ? `${iconImg(this, 'check', 15)} AKTIF` : 'PILIH'}</span>
         </div>`
       ).join('')
       panel.innerHTML = `
@@ -1393,6 +1554,7 @@ export class GameScene extends Phaser.Scene {
           if (id === this.jobId) return
           this.jobId = id
           this.applyStatsToHeroes()
+          this.kirimProfilKeHost()
           this.persistSave()
           render()
         })
@@ -1417,15 +1579,15 @@ export class GameScene extends Phaser.Scene {
       const job = getJob(this.jobId)
       const s = this.stats
       const rows = [
-        { k: 'str', name: '💪 STR', val: job.baseStr + s.str, desc: 'Damage +1 per poin' },
-        { k: 'agi', name: '⚡ AGI', val: job.baseAgi + s.agi, desc: 'Speed + attack speed' },
-        { k: 'luck', name: '🍀 LUCK', val: job.baseLuck + s.luck, desc: 'Crit chance + gold' },
-        { k: 'vit', name: '🛡️ VIT', val: job.baseVit + s.vit, desc: 'Max HP +2 per poin' },
+        { k: 'str', name: 'STR', val: job.baseStr + s.str, desc: 'Damage +1 per poin' },
+        { k: 'agi', name: 'AGI', val: job.baseAgi + s.agi, desc: 'Speed + attack speed' },
+        { k: 'luck', name: 'LUCK', val: job.baseLuck + s.luck, desc: 'Crit chance + gold' },
+        { k: 'vit', name: 'VIT', val: job.baseVit + s.vit, desc: 'Max HP +2 per poin' },
       ]
         .map(
           (r) => `
         <div class="stat-row">
-          <span class="stat-name">${r.name}</span>
+          <span class="stat-name">${iconImg(this, r.k, 18)} ${r.name}</span>
           <span class="stat-val">${r.val} <small style="color:#9a9ab0">(${r.desc})</small></span>
           <button class="stat-plus" data-stat="${r.k}" ${this.statPoints <= 0 ? 'disabled style="opacity:0.4"' : ''}>+</button>
         </div>`
@@ -1433,7 +1595,7 @@ export class GameScene extends Phaser.Scene {
         .join('')
       panel.innerHTML = `
         <div id="stats-box">
-          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">📊 Stat ${job.name}</h2>
+          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">${iconImg(this, 'star', 20)} Stat ${job.name}</h2>
           <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Level ${this.level} • Poin tersisa: <b style="color:#2ecc71">${this.statPoints}</b></div>
           ${rows}
           <button id="stats-close">TUTUP</button>
@@ -1446,6 +1608,7 @@ export class GameScene extends Phaser.Scene {
           this.statPoints--
           this.stats[k]++
           this.applyStatsToHeroes()
+          this.kirimProfilKeHost()
           this.persistSave()
           render()
         })
@@ -1458,22 +1621,27 @@ export class GameScene extends Phaser.Scene {
     document.body.appendChild(panel)
   }
 
-  // Apply stat baru ke semua hero — recalc damage/hp/speed/crit
+  // Apply stat baru ke semua hero — recalc damage/hp/speed/crit.
+  // Tiap hero dihitung dari PROFILNYA SENDIRI. Dulu semua pakai job/stat/
+  // senjata milik host, jadi tiap kali host belanja atau naik level, speed
+  // hero client ikut ketimpa dan prediksi geraknya langsung meleset.
   private applyStatsToHeroes() {
-    const job = getJob(this.jobId)
-    const s = this.stats
     this.heroes.forEach((h) => {
+      const p = this.heroProfile(h)
+      const job = getJob(p.jobId)
+      const s = p.stats
+      const wKey = this.senjataProfil(p)
       const heroDef = HEROES.find((hd) => hd.id === h.heroId) ?? HEROES[0]
-      const maxHp = heroMaxHp(heroDef.hp, job, s.vit, this.level)
+      const maxHp = heroMaxHp(heroDef.hp, job, s.vit, p.level)
       h.maxHp = maxHp
       h.hp = Math.min(h.hp, maxHp)
-      h.damage = heroDamage(heroDef.damage, WEAPONS[this.weaponKey].damage, job, s.str, this.level)
+      h.damage = heroDamage(heroDef.damage, WEAPONS[wKey].damage, job, s.str, p.level)
       h.setData('moveSpeed', heroDef.speed + job.baseAgi * 3 + s.agi * 2)
       h.setData('attackCd', Math.max(250, Math.round((700 - (job.baseAgi + s.agi) * 25) / job.atkSpeed)))
       h.setData('critChance', Math.min(50, job.critBase + (job.baseLuck + s.luck) * 2))
       h.setData('luckGold', job.baseLuck + s.luck)
       h.setData('attackType', job.attackType)
-      h.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[this.weaponKey].range)
+      h.setData('attackRange', job.attackType === 'ranged' ? DISPLAY_TILE * 4.5 : WEAPONS[wKey].range)
       h.setData('attackDamage', h.damage)
       h.setData('aoe', job.aoe)
     })
@@ -1502,6 +1670,9 @@ export class GameScene extends Phaser.Scene {
       })
       this.updateHpUI()
     }
+    // Senjata/armor/kosmetik baru harus sampai ke host juga — dia yang hitung
+    // damage & range hero kita, dan yang gambar kita di layar pemain lain
+    if (item.type !== 'food') this.kirimProfilKeHost()
     this.persistSave()
   }
 
@@ -1510,7 +1681,8 @@ export class GameScene extends Phaser.Scene {
   // di badan sama sekali karena ga ada yang manggil refresh.
   private refreshHeroAppearance() {
     this.heroes.forEach((h) => {
-      const key = ensureHeroAtlas(this, h.heroId, this.cosmeticId, this.armorId)
+      const p = this.heroProfile(h)
+      const key = ensureHeroAtlas(this, h.heroId, p.cosmeticId, p.armorId)
       // Frame index dipertahankan biar animasi ga ke-reset pas ganti baju
       const frameIdx = Number(h.frame.name) || 0
       h.setTexture(key)
@@ -1520,7 +1692,7 @@ export class GameScene extends Phaser.Scene {
 
   private equipWeaponVisual() {
     // Tiap hero bawa sprite senjatanya sendiri — tinggal ganti texture
-    this.heroes.forEach((h) => h.weaponSpr?.setTexture(weaponTextureKey(this.weaponKey)))
+    this.heroes.forEach((h) => h.weaponSpr?.setTexture(weaponTextureKey(this.senjataProfil(this.heroProfile(h)))))
     // Hitung ulang damage & range — senjata sekarang beneran nambah damage
     this.applyStatsToHeroes()
     // HUD weapon icon di-redraw pas updateHudHp
@@ -1594,6 +1766,8 @@ export class GameScene extends Phaser.Scene {
       this.heroes.forEach((h) => {
         h.hp = h.maxHp
       })
+      // Level baru = HP & damage baru. Host harus tau, dia yang autoritatif
+      this.kirimProfilKeHost()
       this.updateHpUI()
       // Efek: burst kuning + teks + suara
       const ft = this.add
@@ -1717,16 +1891,19 @@ export class GameScene extends Phaser.Scene {
     panel.lineStyle(1.5, 0xffffff, 0.2)
     panel.strokeRoundedRect(iconX, iconY, iconS, iconS, 6)
 
-    // Emoji senjata + nama + bab
-    const emojis: Record<string, string> = { stick: '🪵', police: '🔫', bat: '🏏' }
+    // Ikon senjata: pakai SPRITE senjatanya sendiri (udah di-generate di
+    // art/weapons), bukan emoji — jadi ikonnya persis benda yang dipegang
     const weapon = WEAPONS[this.weaponKey]
-    this.add
-      .text(iconX + iconS / 2, iconY + iconS / 2, emojis[this.weaponKey] ?? '🗡️', {
-        fontSize: `${16 * s}px`,
-      })
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(96)
+    const wIcon = weaponIconKey(this.weaponKey)
+    if (this.textures.exists(wIcon)) {
+      const tex = this.textures.get(wIcon).getSourceImage()
+      this.add
+        .image(iconX + iconS / 2, iconY + iconS / 2, wIcon)
+        .setScale((iconS * 0.8) / Math.max(1, tex.width))
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(96)
+    }
 
     this.add
       .text(iconX + iconS + 8 * s, iconY + 1 * s, weapon.name, {
@@ -1880,27 +2057,181 @@ export class GameScene extends Phaser.Scene {
     btn.addEventListener('pointerup', onUp)
   }
 
+  // Bikin satu musuh dari spec. Dipakai spawn awal, mini boss, boss, dan
+  // minion yang dipanggil boss di tengah pertarungan.
+  private buatMusuh(spec: EnemySpec, x: number, y: number, hpLevel: number, dmgLevel: number): ZombieObj {
+    const boss = spec.tier === 'boss'
+    const scale = DISPLAY_TILE / (boss ? 96 : 48)
+    const z = this.physics.add.sprite(x, y, spec.key) as ZombieObj
+    z.setScale(scale)
+    z.id = this.nextZombieId++
+    z.setData('baseScale', scale)
+    z.setData('animPhase', Math.random())
+    z.setData('spec', spec.key)
+    z.setCollideWorldBounds(true)
+    ;(z.body as Phaser.Physics.Arcade.Body).setSize(spec.bodySize, spec.bodySize)
+
+    // HP: tier makin tinggi, makin tebal. Elite/mini/boss udah tebal dari
+    // angka dasarnya, jadi bonus per-floor-nya ga usah digandakan lagi.
+    const bonusTier = spec.tier === 'common' ? 1.5 : spec.tier === 'elite' ? 2.2 : spec.tier === 'mini' ? 3.4 : 5
+    z.hp = spec.hp + Math.floor(hpLevel * bonusTier)
+    z.maxHp = z.hp
+    z.speed = Phaser.Math.Between(spec.speed[0], spec.speed[1])
+    z.damage = spec.damage + Math.floor(dmgLevel / 4)
+    z.xp = spec.xp
+    z.gold = Phaser.Math.Between(spec.gold[0], spec.gold[1])
+    z.setData('atkType', spec.atkType ?? 'melee')
+    z.setData('atkRange', spec.atkRange ?? 0)
+    z.setData('atkCd', spec.atkCd ?? 0)
+    z.setData('atkTimer', 0)
+    z.setData('trait', spec.trait ?? '')
+    z.setData('tier', spec.tier)
+
+    if (this.mode === 'adventure' && this.floor > 1) {
+      const sk = 1 + (this.floor - 1) * 0.1
+      z.hp = Math.round(z.hp * sk)
+      z.maxHp = z.hp
+      z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
+      z.damage += Math.floor((this.floor - 1) / 4)
+      z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
+      z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
+    }
+
+    z.isBoss = boss
+    z.setDepth(boss ? 6 : spec.tier === 'mini' ? 6 : 5)
+    z.setAlpha(spec.alpha ?? 1)
+    z.setData('barW', spec.barW)
+    z.setFrame(Math.floor(Math.random() * 4))
+
+    // Label nama. Boss & mini dikasih warna beda biar langsung kebaca "ini
+    // bukan musuh biasa" tanpa perlu emoji.
+    const warna = boss ? '#ff6b6b' : spec.tier === 'mini' ? '#ff9f4d' : spec.tier === 'elite' ? '#c9a7ff' : '#ffd93d'
+    const label = boss ? spec.name : spec.tier === 'mini' ? `★ ${spec.name}` : spec.name
+    const nameText = this.add
+      .text(x, y - DISPLAY_TILE - (boss ? 20 : 14), label, {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: boss ? '14px' : spec.tier === 'mini' ? '12px' : '11px',
+        color: warna,
+        stroke: '#000000',
+        strokeThickness: boss ? 4 : 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(56)
+      .setAlpha(spec.alpha ?? 1)
+    z.setData('zName', nameText)
+
+    if (boss) {
+      const bar = this.add.graphics().setScrollFactor(0).setDepth(99)
+      z.setData('bossBar', bar)
+    } else {
+      const bar = this.add.graphics().setDepth(55)
+      z.setData('zBar', bar)
+      this.zombieBars.push(bar)
+    }
+    return z
+  }
+
+  // Banner nama area pas masuk floor — pemain jadi tau kenapa musuhnya
+  // ganti rupa, dan bisa nebak bossnya siapa.
+  private tampilkanBannerArea() {
+    const nama = TEMA_NAMA[this.tema]
+    const sub = this.mode === 'adventure' ? `Lantai ${this.floor}` : `Bab ${this.chapter}`
+    const cx = this.scale.width / 2
+    const cy = this.scale.height * 0.22
+    const judul = this.add
+      .text(cx, cy, nama.toUpperCase(), {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${this.fs(0.07, 0.038)}px`,
+        color: '#ffd93d',
+        stroke: '#000000',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(120)
+    const kecil = this.add
+      .text(cx, cy + this.fs(0.05, 0.028), sub, {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: `${this.fs(0.035, 0.02)}px`,
+        color: '#e8e8f0',
+        stroke: '#000000',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(120)
+    for (const t of [judul, kecil]) {
+      t.setAlpha(0)
+      this.tweens.add({ targets: t, alpha: 1, duration: 260, yoyo: true, hold: 1200, onComplete: () => t.destroy() })
+    }
+  }
+
+  // Boss ber-trait 'summon' manggil minion. Dibatasi 3 detik sekali dan
+  // maksimal 6 minion hidup — kalau tidak, floor dalam bisa nambah puluhan
+  // musuh per menit dan FPS-nya ambruk.
+  private panggilMinion(boss: ZombieObj) {
+    const next = (boss.getData('summonNext') as number) ?? 0
+    if (this.time.now < next) return
+    boss.setData('summonNext', this.time.now + 3000)
+    const hidup = this.zombies.filter((z) => z.getData('dariBoss')).length
+    if (hidup >= 6) return
+    const jumlah = Phaser.Math.Between(2, 3)
+    for (let i = 0; i < jumlah; i++) {
+      const key = MINION_KEYS[Math.floor(Math.random() * MINION_KEYS.length)]
+      const spec = ENEMY_BY_KEY[key]
+      if (!spec) continue
+      const a = Math.random() * Math.PI * 2
+      const r = Phaser.Math.Between(40, 80)
+      const m = this.buatMusuh(spec, boss.x + Math.cos(a) * r, boss.y + Math.sin(a) * r, this.floor, this.floor)
+      m.setData('dariBoss', true)
+      // Minion lebih tipis dari musuh biasa — mereka gangguan, bukan tembok
+      m.hp = Math.max(1, Math.round(m.hp * 0.55))
+      m.maxHp = m.hp
+      this.zombies.push(m)
+      // Kepulan pas muncul
+      const puff = this.add.circle(m.x, m.y, 8, 0x9b5fd0, 0.7).setDepth(6)
+      this.tweens.add({ targets: puff, scale: 2.2, alpha: 0, duration: 320, onComplete: () => puff.destroy() })
+    }
+  }
+
   private spawnZombies(chapter: number) {
     // Adventure: dulu `7 + floor` — floor 1 langsung setara bab 8 (bab terakhir),
     // padahal pemain mulai level 1, solo, tanpa armor. Sekarang dipisah:
     // - varietyChapter = jenis musuh apa aja yang muncul (naik pelan)
     // - powerLevel     = seberapa kuat statnya (mulai dari 0)
-    const varietyChapter = this.mode === 'adventure' ? Math.min(10, 2 + Math.floor(this.floor / 1.5)) : chapter
-    // HP dan damage musuh di-skala TERPISAH. Ini kuncinya: musuh boleh tebal
-    // (seru, butuh 2-3 pukulan) tanpa harus mukul keras juga.
+    const varietyChapter = this.mode === 'adventure' ? Math.min(12, 2 + Math.floor(this.floor / 1.5)) : chapter
     const hpLevel = this.mode === 'adventure' ? this.floor + 5 : chapter
     const dmgLevel = this.mode === 'adventure' ? this.floor - 1 : chapter
-    const effChapter = varietyChapter
     const count = this.mode === 'adventure' ? Math.min(90, 14 + this.floor * 5) : 8 + chapter * 4
     const bossAt = 7
+
+    // Tema map nentuin daftar musuhnya — kuburan ga ada monyet, hutan ga ada
+    // zombie polisi, dst. Ini yang bikin tiap floor kerasa beda tempat.
+    const tema = this.tema
+
     const adventureBoss = this.mode === 'adventure' && this.floor > 0 && this.floor % ADVENTURE_BOSS_EVERY === 0
+    // Mini boss di tengah-tengah antar boss: boss tiap 5 floor → mini di
+    // floor 3, 8, 13, ... Jadi ga pernah barengan sama boss.
+    const setengah = Math.floor(ADVENTURE_BOSS_EVERY / 2)
+    const adventureMini =
+      this.mode === 'adventure' && this.floor >= 3 && this.floor % ADVENTURE_BOSS_EVERY === setengah
 
-    // Filter jenis yang uda kebuka di bab ini
-    const available = ZOMBIE_TYPES.filter((t) => effChapter >= t.minChapter)
-    const totalW = available.reduce((sum, t) => sum + t.weight, 0)
+    const umum = kandidatSpawn(tema, varietyChapter, 'common')
+    const elite = kandidatSpawn(tema, varietyChapter, 'elite')
+    // Jatah elite naik pelan: floor 1-3 hampir ga ada, floor 12+ sekitar 1 dari 4.
+    const peluangElite = elite.length === 0 ? 0 : Math.min(0.26, Math.max(0, (varietyChapter - 3) * 0.03))
 
-    const spawnOne = (): ZombieObj => {
-      // Spawn di koridor jalan aja (biar nggak di dalam bangunan)
+    const pilih = (daftar: EnemySpec[]): EnemySpec => {
+      const total = daftar.reduce((s, t) => s + t.weight, 0)
+      let roll = Math.random() * total
+      for (const t of daftar) {
+        roll -= t.weight
+        if (roll <= 0) return t
+      }
+      return daftar[0]
+    }
+
+    const titikJalan = (): { x: number; y: number } => {
       let tx = 0
       let ty = 0
       let tries = 0
@@ -1909,77 +2240,14 @@ export class GameScene extends Phaser.Scene {
         ty = Phaser.Math.Between(1, this.mapRows - 2)
         tries++
       } while (!this.isRoadTile(tx, ty) && tries < 50)
-      const x = tx * DISPLAY_TILE + DISPLAY_TILE / 2
-      const y = ty * DISPLAY_TILE + DISPLAY_TILE / 2
+      return { x: tx * DISPLAY_TILE + DISPLAY_TILE / 2, y: ty * DISPLAY_TILE + DISPLAY_TILE / 2 }
+    }
 
-      // Pilih jenis pakai weight
-      let roll = Math.random() * totalW
-      let type = available[0]
-      for (const t of available) {
-        roll -= t.weight
-        if (roll <= 0) {
-          type = t
-          break
-        }
-      }
-
-      const z = this.physics.add.sprite(x, y, type.key) as ZombieObj
-      z.setScale(type.scale)
-      z.setData('baseScale', type.scale)
-      z.setData('animPhase', Math.random())
-      z.setCollideWorldBounds(true)
-      // Body kecil → zombie ga ngeblok koridor, player bisa lewat
-      ;(z.body as Phaser.Physics.Arcade.Body).setSize(type.bodySize, type.bodySize)
-      // HP naik ikut hpLevel — musuh tetap butuh 2-3 pukulan
-      const hpBonus = type.key === 'zombie_brute' ? hpLevel * 2 : Math.floor(hpLevel * 1.5)
-      z.hp = type.hp + hpBonus + (this.mode === 'adventure' ? Math.floor(hpLevel / 2) : 0)
-      z.maxHp = z.hp
-      z.speed = Phaser.Math.Between(type.speed[0], type.speed[1])
-      // Damage: dulu `+1 penuh per bab` → floor 1 musuh mukul 9-11 padahal hero
-      // cuma 10 HP (sekali kena mati). Sekarang naiknya seperempat kecepatan.
-      z.damage = type.damage + Math.floor(dmgLevel / 4)
-      z.xp = type.xp
-      z.gold = Phaser.Math.Between(type.gold[0], type.gold[1])
-      // Ranged enemy data (Kunti/Kuyang) — tembak dari jauh
-      z.setData('atkType', type.atkType ?? 'melee')
-      z.setData('atkRange', type.atkRange ?? 0)
-      z.setData('atkCd', type.atkCd ?? 0)
-      z.setData('atkTimer', 0)
-      // Adventure: floor naikin stat semua musuh — HP +10%/floor, speed +4%, damage +1 tiap 2 floor
-      if (this.mode === 'adventure' && this.floor > 1) {
-        const scale = 1 + (this.floor - 1) * 0.1
-        z.hp = Math.round(z.hp * scale)
-        z.maxHp = z.hp
-        z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
-        z.damage += Math.floor((this.floor - 1) / 4)
-        z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
-        z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
-      }
-      z.setDepth(5)
-      z.setTint(type.color)
-      z.setAlpha(type.alpha ?? 1)
-      z.setData('barW', type.barW)
-      z.setFrame(Math.floor(Math.random() * 4)) // variasi walk pose
-
-      // Name label di atas kepala
-      const nameText = this.add
-        .text(x, y - DISPLAY_TILE - 14, type.name, {
-          fontFamily: '"Pixelify Sans", sans-serif',
-          fontSize: '11px',
-          color: '#ffd93d',
-          stroke: '#000000',
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5)
-        .setDepth(56)
-        .setAlpha(type.alpha ?? 1)
-      z.setData('zName', nameText)
-
-      // HP bar darah di atas kepala — kecil, warna sesuai sisa HP
-      const bar = this.add.graphics().setDepth(55)
-      z.setData('zBar', bar)
-      this.zombieBars.push(bar)
-      return z
+    const spawnOne = (): ZombieObj => {
+      const p = titikJalan()
+      const pakaiElite = elite.length > 0 && Math.random() < peluangElite
+      const spec = pilih(pakaiElite ? elite : umum.length ? umum : elite)
+      return this.buatMusuh(spec, p.x, p.y, hpLevel, dmgLevel)
     }
 
     // Swarm ikut floor: dulu 45% flat, jadi floor 1 langsung ~90 musuh buat
@@ -2002,41 +2270,29 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // ---- Mini boss ----
+    // Ditaruh agak jauh dari exit (beda sama boss) supaya ketemunya di
+    // tengah jalan, bukan pas mau keluar.
+    if (adventureMini) {
+      const spec = miniUntukTema(tema, Math.random)
+      const p = titikJalan()
+      const mini = this.buatMusuh(spec, p.x, p.y, hpLevel, dmgLevel)
+      this.zombies.push(mini)
+    }
+
+    // ---- Boss ----
+    // Bossnya ikut tema, bukan selalu Raja Zombie: Kampung=Genderuwo,
+    // Kuburan=Kunti, Hutan=Buta Ijo, Goa=Leak, Kota=Raja Zombie.
     if (chapter === bossAt || adventureBoss) {
-      const z = this.physics.add.sprite(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, 'zombie_boss') as ZombieObj
-      z.setScale(DISPLAY_TILE / 48)
-      z.setData('baseScale', DISPLAY_TILE / 48)
-      z.setCollideWorldBounds(true)
-      ;(z.body as Phaser.Physics.Arcade.Body).setSize(56, 56)
-      // Boss harus kerasa boss. Dulu `15 + floor*5` → floor 5 cuma 40 HP,
-      // mati 3x pukul; kalah tebal dari brute biasa yang 42 HP.
-      const bossHp = this.mode === 'adventure' ? 60 + this.floor * 28 : 40
+      const spec = bossUntukTema(tema)
+      const z = this.buatMusuh(spec, this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, hpLevel, dmgLevel)
+      const bossHp = this.mode === 'adventure' ? spec.hp + this.floor * 28 : 40
       z.hp = bossHp
       z.maxHp = bossHp
-      z.xp = this.mode === 'adventure' ? 80 + this.floor * 20 : 80
-      z.gold = this.mode === 'adventure' ? 20 + this.floor * 5 : 20
-      z.speed = 60
-      z.damage = this.mode === 'adventure' ? 3 + Math.floor(this.floor / 2) : 3
-      z.isBoss = true
-      z.setDepth(6)
+      z.xp = this.mode === 'adventure' ? spec.xp + this.floor * 20 : spec.xp
+      z.gold = this.mode === 'adventure' ? spec.gold[0] + this.floor * 5 : spec.gold[0]
+      z.damage = this.mode === 'adventure' ? spec.damage + Math.floor(this.floor / 2) : spec.damage
       this.zombies.push(z)
-
-      // Nama boss
-      const bossName = this.add
-        .text(this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE - 20, '👑 RAJA ZOMBIE 👑', {
-          fontFamily: '"Pixelify Sans", sans-serif',
-          fontSize: '14px',
-          color: '#ff6b6b',
-          stroke: '#000000',
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-        .setDepth(56)
-      z.setData('zName', bossName)
-
-      // Boss HP bar
-      const bar = this.add.graphics().setScrollFactor(0).setDepth(99)
-      z.setData('bossBar', bar)
     }
 
     this.physics.add.collider(this.zombies, this.wallsLayer!)
@@ -2059,6 +2315,9 @@ export class GameScene extends Phaser.Scene {
   private autoAttack() {
     const now = this.time.now
     for (const h of this.heroes) {
+      // Client: semua hero render snapshot — ga hitung damage (host autoritatif).
+      // Host: proses SEMUA hero (player + remote co-op) — auto-attack otomatis.
+      if (this.netRole === 'client') continue
       const atkCd = (h.getData('attackCd') as number) ?? 700
       const atkTimer = (h.getData('attackTimer') as number) ?? 0
       if (now < atkTimer) continue
@@ -2121,7 +2380,10 @@ export class GameScene extends Phaser.Scene {
     // Ujung senjata: hero + panjang senjata ke arah bidik
     const muzzleX = h.x + Math.cos(ang) * 30
     const muzzleY = h.y + Math.sin(ang) * 30
-    const isGun = this.weaponKey === 'police' || this.weaponKey === 'shotgun'
+    // Senjata hero YANG NEMBAK — bukan senjata host. Tiap pemain bawa
+    // senjatanya sendiri di co-op.
+    const wKey = this.senjataProfil(this.heroProfile(h))
+    const isGun = wKey === 'police' || wKey === 'shotgun'
 
     if (isGun) {
       // Kilatan moncong — kuning terang, cepat hilang
@@ -2182,7 +2444,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   // Slash melee — wedge sweep di arah target. Multi-target untuk cleave (assassin)
-  private meleeStrike(h: HeroObj, targets: ZombieObj[], dmg: number, crit: boolean) {
+  private meleeStrike(h: HeroObj, targets: ZombieObj[], dmg: number, crit: boolean, hanyaVisual = false) {
     const primary = targets[0]
     if (!primary || !primary.active) return
     const ang = Phaser.Math.Angle.Between(h.x, h.y, primary.x, primary.y)
@@ -2191,11 +2453,12 @@ export class GameScene extends Phaser.Scene {
     const slash = this.add.graphics().setDepth(8)
     const wide = targets.length > 1
     // Warna jejak ikut senjata (katana biru es, bat oranye, dst)
-    const trail = Phaser.Display.Color.HexStringToColor(WEAPON_TRAIL[this.weaponKey] ?? '#ffe66d').color
+    const wKey = this.senjataProfil(this.heroProfile(h))
+    const trail = Phaser.Display.Color.HexStringToColor(WEAPON_TRAIL[wKey] ?? '#ffe66d').color
     // Senjata api dipakai MUKUL (job melee pegang pistol/shotgun): busurnya
     // pendek & tumpul — gebukan, bukan tebasan panjang. Peluru ga keluar
     // karena tipe serangan ditentukan job, bukan senjata.
-    const blunt = this.weaponKey === 'police' || this.weaponKey === 'shotgun'
+    const blunt = wKey === 'police' || wKey === 'shotgun'
     const spread = blunt ? 0.42 : wide ? 1.1 : 0.8
     const reach0 = blunt ? 20 : wide ? 40 : 26
     const reach1 = blunt ? 26 : wide ? 48 : 34
@@ -2232,6 +2495,7 @@ export class GameScene extends Phaser.Scene {
       onUpdate: draw,
       onComplete: () => slash.destroy(),
     })
+    if (hanyaVisual) return
     this.time.delayedCall(60, () => {
       targets.forEach((t) => {
         if (!t.active) return
@@ -2271,6 +2535,20 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => spark.destroy(),
       })
     }
+    // Jerangkong & Tengkorak Ksatria bangkit SEKALI: HP-nya balik separuh,
+    // sempat ambruk sebentar dulu biar kebaca "loh, bangun lagi".
+    if (z.hp <= 0 && z.getData('trait') === 'revive' && !z.getData('sudahBangkit')) {
+      z.setData('sudahBangkit', true)
+      z.hp = Math.max(1, Math.round(z.maxHp * 0.5))
+      z.setVelocity(0, 0)
+      z.setData('kbUntil', this.time.now + 700)
+      z.setAlpha(0.35)
+      this.tweens.add({ targets: z, alpha: 1, duration: 700 })
+      this.showFloatingText(z.x, z.y - 20, 'BANGKIT!', '#e8e4d6')
+      const cincin = this.add.circle(z.x, z.y + 10, 6, 0xe8e4d6, 0.5).setDepth(4)
+      this.tweens.add({ targets: cincin, scale: 3, alpha: 0, duration: 600, onComplete: () => cincin.destroy() })
+      return
+    }
     if (z.hp <= 0) {
       const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
       if (zbar) {
@@ -2297,313 +2575,44 @@ export class GameScene extends Phaser.Scene {
       this.zombies = this.zombies.filter((zz) => zz !== z)
       this.kills++
       if (z.xp) this.addXp(z.xp)
+      // Jumlah SPRITE koin dibatasi 8 (total gold tetap utuh, lihat bagiKoin).
+      // Host & client harus dapat pembagian yang sama biar id-nya sinkron.
       const g = z.gold ?? 0
-      if (g > 0) {
-        this.coins.push(...dropCoins(this, px, py, g))
+      const bagi = bagiKoin(g)
+      // Id koin dialokasikan berurutan biar host & client nunjuk koin yang sama
+      const coin0 = this.nextCoinId
+      this.nextCoinId += bagi.count
+      if (bagi.count > 0) {
+        this.coins.push(...dropCoins(this, px, py, bagi.count, coin0, bagi.per, bagi.lebih))
         this.sound.play('coin')
+      }
+      // Kabari client: musuh mati di sini, jatuhkan koin yang sama.
+      // Event 'kill' udah didefinisikan di types.ts tapi TIDAK PERNAH dikirim
+      // — makanya di client ga ada koin, ga ada angka XP, ga ada apa-apa.
+      if (this.netRole === 'host') {
+        this.netEvents.push({
+          kind: 'kill', zombieId: z.id, gold: g, xp: z.xp ?? 0,
+          ownerId: 0, x: px, y: py, coin0,
+        })
       }
       this.sound.play('hit', { volume: 0.5 })
       this.persistSave()
     }
   }
 
-  // Damage ke hero — armor reduction (min 1) + invuln flash + shake + zoom punch
-  private damageHero(h: HeroObj, raw: number) {
-    if (h.getData('invuln')) return
-    const armor = ARMORS.find((a) => a.id === this.armorId)
-    const reduction = armor?.reduction ?? 0
-    const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
-    h.hp -= dmg
-    h.setData('invuln', true)
-    h.setAlpha(0.5)
-    h.setTint(0xffffff)
-    this.time.delayedCall(800, () => {
-      h.setData('invuln', false)
-      h.setAlpha(1)
-      h.clearTint()
-    })
-    this.cameras.main.shake(100, 0.006)
-    // Zoom punch — impact kerasa, balik halus
-    this.cameras.main.setZoom(1.03)
-    this.tweens.add({
-      targets: this.cameras.main,
-      zoom: 1,
-      duration: 160,
-      ease: 'Quad.easeOut',
-    })
-    this.sound.play('hit', { volume: 0.6 })
-    if (h.hp <= 0) h.hp = 0
+  // Ambil item, buka peti, pungut koin. Dipisah jadi method sendiri karena
+  // client `return` lebih awal di updateHeroes() — akibatnya dulu client ga
+  // pernah bisa mungut koin/item sama sekali (kodenya ada di bawah return).
+  // Ada musuh dalam radius r? Host pakai this.zombies, client pakai salinan
+  // lokalnya. Dipakai buat nge-gate panel NPC.
+  private musuhDalamRadius(r: number): boolean {
+    const daftar = this.zombies.length ? this.zombies : this.clientZombies
+    return daftar.some(
+      (z) => z.active && Phaser.Math.Distance.Between(z.x, z.y, this.player.x, this.player.y) < r
+    )
   }
 
-  // Projectile musuh ranged (Kunti/Kuyang) — bolt melayang ke arah hero
-  private fireEnemyBolt(z: ZombieObj, target: HeroObj, dmg: number) {
-    const bolt = this.add.circle(z.x, z.y, 5, 0xffffff, 0.95).setDepth(6)
-    bolt.setStrokeStyle(2, 0x000000, 0.6)
-    // Lambat + mengarah ke hero saat ditembak — gampang dihindari (sidestep), tapi tetep ancaman
-    const speed = 150
-    const dist = Phaser.Math.Distance.Between(z.x, z.y, target.x, target.y)
-    const dur = Math.max(200, (dist / speed) * 1000)
-    // Snapshot posisi target saat nembak — jangan baca ulang target.x di onComplete
-    // (target = objek hero yang bergerak, bakal selalu jarak 0 dari dirinya sendiri = selalu kena)
-    const tx = target.x
-    const ty = target.y
-    this.tweens.add({
-      targets: bolt,
-      x: tx,
-      y: ty,
-      duration: dur,
-      ease: 'Linear',
-      onComplete: () => {
-        bolt.destroy()
-        // Bolt kena kalo hero masih dekat titik ledak (snapshot posisi nembak)
-        const near = this.heroes.find(
-          (h) => h.active && Phaser.Math.Distance.Between(tx, ty, h.x, h.y) < DISPLAY_TILE * 0.7
-        )
-        if (near) this.damageHero(near, dmg)
-        // Ledakan kecil di titik ledak
-        const boom = this.add.circle(tx, ty, 10, 0xffffff, 0.7).setDepth(6)
-        this.tweens.add({
-          targets: boom,
-          scale: 1.8,
-          alpha: 0,
-          duration: 180,
-          onComplete: () => boom.destroy(),
-        })
-      },
-    })
-  }
-
-  private updateHeroes() {
-    // Momentum: lerp moveVec → targetMoveVec. Akselerasi & deselerasi beda —
-    // mulai jalan pelan makin cepet, stop ada slide halus dikit (natural, ga kaku)
-    const accel = 0.22
-    const decel = 0.18
-    const ease = this.targetMoveVec.x === 0 && this.targetMoveVec.y === 0 ? decel : accel
-    this.moveVec.x += (this.targetMoveVec.x - this.moveVec.x) * ease
-    this.moveVec.y += (this.targetMoveVec.y - this.moveVec.y) * ease
-    // Stop total kalo udah mendekati 0 (anti meluncur keabadian)
-    if (Math.abs(this.moveVec.x) < 0.02) this.moveVec.x = 0
-    if (Math.abs(this.moveVec.y) < 0.02) this.moveVec.y = 0
-    const speed = (this.player.getData('moveSpeed') as number) ?? 170
-
-    // Keyboard input
-    let kx = 0
-    let ky = 0
-    if (this.cursors.left.isDown) kx = -1
-    if (this.cursors.right.isDown) kx = 1
-    if (this.cursors.up.isDown) ky = -1
-    if (this.cursors.down.isDown) ky = 1
-
-    // Popup kebuka (shop/job) → hero berhenti total, input ga ngaruh
-    const uiOpen = this.shopOpen || document.getElementById('job-panel') !== null
-    if (uiOpen) {
-      this.targetMoveVec.x = 0
-      this.targetMoveVec.y = 0
-      this.moveVec.x = 0
-      this.moveVec.y = 0
-      this.player.setVelocity(0, 0)
-    } else if (kx !== 0 || ky !== 0) {
-      // Keyboard lagi dipencet
-      this.targetMoveVec.x = kx
-      this.targetMoveVec.y = ky
-      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
-    } else if (this.joystickActive) {
-      // Joystick lagi dipencet — moveVec uda di-set handler
-      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
-    } else {
-      // Ga ada input → momentum meluruh natural, stop halus
-      this.targetMoveVec.x = 0
-      this.targetMoveVec.y = 0
-      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
-    }
-
-    // Arah sprite + walk cycle (4 frame per arah, gait natural)
-    const moving = Math.abs(this.player.body!.velocity.x) > 20 || Math.abs(this.player.body!.velocity.y) > 20
-    if (moving) {
-      if (Math.abs(this.player.body!.velocity.x) > Math.abs(this.player.body!.velocity.y)) {
-        this.player.lastDir = this.player.body!.velocity.x > 0 ? 'right' : 'left'
-      } else {
-        this.player.lastDir = this.player.body!.velocity.y > 0 ? 'down' : 'up'
-      }
-    }
-    // Frame walk: 4 frame per arah + idle. Layout tiap arah 5 frame [idle][w0][w1][w2][w3]
-    // down=0, up=5, left=10, right=15.
-    // Animasi by JARAK tempuh (bukan timer) — kaki sinkron posisi, ga sliding
-    const frameBase: Record<string, number> = { down: 0, up: 5, left: 10, right: 15 }
-    const base = frameBase[this.player.lastDir] ?? 0
-    const curSpeed = Math.hypot(this.player.body!.velocity.x, this.player.body!.velocity.y)
-    // Step length ~1 tile (DISPLAY_TILE) per 4 frame — gait konsisten semua speed
-    const stepLen = DISPLAY_TILE
-    this._animDist = (this._animDist ?? 0) + curSpeed * (this.game.loop.delta / 1000)
-    if (moving) {
-      this.player.setFrame(base + 1 + (Math.floor(this._animDist / (stepLen / 4)) % 4))
-      this.player.setScale(HERO_SCALE)
-    } else {
-      // Idle: frame 0 — bob halus (napas hidup), ga kaku
-      this.player.setFrame(base)
-      const bobPhase = (this.time.now / 600) * Math.PI * 2
-      const bobScale = HERO_SCALE
-      this.player.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
-    }
-
-    // Party follow — animate juga (gait sama, fase geser biar ga kaku barengan)
-    this.heroes.slice(1).forEach((h, i) => {
-      const leader = this.heroes[i]
-      const d = Phaser.Math.Distance.Between(h.x, h.y, leader.x, leader.y)
-      const moving = d > 8
-      let vx = 0
-      let vy = 0
-      if (moving) {
-        const angle = Phaser.Math.Angle.Between(h.x, h.y, leader.x, leader.y)
-        vx = Math.cos(angle) * 140
-        vy = Math.sin(angle) * 140
-        h.setVelocity(vx, vy)
-        // Arah sprite follower — dari velocity
-        if (Math.abs(vx) > Math.abs(vy)) h.lastDir = vx > 0 ? 'right' : 'left'
-        else h.lastDir = vy > 0 ? 'down' : 'up'
-      } else {
-        h.setVelocity(0, 0)
-      }
-      // Frame walk follower — by jarak juga, fase digeser per index biar beda
-      const fBase = frameBase[h.lastDir] ?? 0
-      if (moving) {
-        const fDist = (h.getData('animDist') as number) ?? 0
-        h.setData('animDist', fDist + Math.hypot(vx, vy) * (this.game.loop.delta / 1000))
-        h.setFrame(fBase + 1 + (Math.floor(h.getData('animDist') / (stepLen / 4) + (i + 1) * 0.25)) % 4)
-        h.setScale(HERO_SCALE)
-      } else {
-        // Idle bob follower — fase geser biar ga serempak sama leader
-        h.setFrame(fBase)
-        const bobPhase = (this.time.now / 600) * Math.PI * 2 + (i + 1) * 0.9
-        const bobScale = HERO_SCALE
-        h.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
-      }
-    })
-
-    // Senjata ngikut tiap hero (posisi, arah, depth)
-    this.heroes.forEach((h) => this.updateWeaponSprite(h))
-
-    // Update label & HP bar posisi
-    this.heroes.forEach((h) => {
-      h.followT?.setPosition(h.x, h.y - DISPLAY_TILE)
-      const bar = h.getData('hpBar') as Phaser.GameObjects.Graphics
-      if (bar) {
-        bar.clear()
-        const w = 30
-        const hgt = 4
-        const pct = Math.max(0, h.hp / h.maxHp)
-        bar.fillStyle(0x000000, 0.6)
-        bar.fillRect(h.x - w / 2, h.y - DISPLAY_TILE - 12, w, hgt)
-        bar.fillStyle(pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c, 1)
-        bar.fillRect(h.x - w / 2, h.y - DISPLAY_TILE - 12, w * pct, hgt)
-      }
-    })
-
-    // Boss bar
-    this.zombies.forEach((z) => {
-      const bossBar = z.getData('bossBar') as Phaser.GameObjects.Graphics
-      if (bossBar) {
-        bossBar.clear()
-        const w = 200
-        const hgt = 14
-        const pct = Math.max(0, z.hp / 15)
-        bossBar.fillStyle(0x000000, 0.7)
-        bossBar.fillRect(this.scale.width / 2 - w / 2, 20, w, hgt)
-        bossBar.fillStyle(0xe74c3c, 1)
-        bossBar.fillRect(this.scale.width / 2 - w / 2, 20, w * pct, hgt)
-        bossBar.lineStyle(2, 0xffffff, 0.8)
-        bossBar.strokeRect(this.scale.width / 2 - w / 2, 20, w, hgt)
-      }
-    })
-
-    // Zombie AI — chase player terdekat + HP bar tiap zombie
-    let anyZombieNear = false
-    this.zombies.forEach((z) => {
-      // HP bar darah di atas kepala
-      const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
-      if (zbar) {
-        zbar.clear()
-        const w = z.isBoss ? 60 : (z.getData('barW') as number) ?? 26
-        const hgt = 4
-        const pct = Math.max(0, z.hp / z.maxHp)
-        const bx = z.x - w / 2
-        const by = z.y - DISPLAY_TILE - 14
-        zbar.fillStyle(0x000000, 0.6)
-        zbar.fillRect(bx, by, w, hgt)
-        zbar.fillStyle(pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c, 1)
-        zbar.fillRect(bx, by, w * pct, hgt)
-        zbar.lineStyle(1, 0xffffff, 0.4)
-        zbar.strokeRect(bx, by, w, hgt)
-      }
-      // Name label ikut zombie
-      const zn = z.getData('zName') as Phaser.GameObjects.Text | undefined
-      if (zn) zn.setPosition(z.x, z.y - DISPLAY_TILE - 22)
-      // Knockback pause — pas kena pukulan, AI ga override velocity (120ms)
-      const kbUntil = (z.getData('kbUntil') as number) ?? 0
-      if (this.time.now < kbUntil) return
-      if (z.isBoss) {
-        // boss chase player
-        const d = Phaser.Math.Distance.Between(z.x, z.y, this.player.x, this.player.y)
-        if (d < 400) {
-          const angle = Phaser.Math.Angle.Between(z.x, z.y, this.player.x, this.player.y)
-          z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
-        } else {
-          z.setVelocity(0, 0)
-        }
-        if (d < 450) anyZombieNear = true
-      } else {
-        // zombie gerak acak, kadang chase
-        const nearest = this.heroes.reduce((a, b) =>
-          Phaser.Math.Distance.Between(z.x, z.y, a.x, a.y) < Phaser.Math.Distance.Between(z.x, z.y, b.x, b.y) ? a : b
-        )
-        const d = Phaser.Math.Distance.Between(z.x, z.y, nearest.x, nearest.y)
-        const zAtkType = z.getData('atkType') as string
-        if (zAtkType === 'ranged') {
-          // Ranged zombie — jaga jarak: deketin kalo jauh, mundur kalo kegencet, stop & tembak kalo pas
-          const range = (z.getData('atkRange') as number) ?? 160
-          if (d > range * 0.9) {
-            const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
-            z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
-          } else if (d < DISPLAY_TILE * 1.2) {
-            const angle = Phaser.Math.Angle.Between(nearest.x, nearest.y, z.x, z.y)
-            z.setVelocity(Math.cos(angle) * z.speed * 0.7, Math.sin(angle) * z.speed * 0.7)
-          } else {
-            z.setVelocity(0, 0)
-          }
-        } else if (d < 220) {
-          const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
-          z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
-        } else {
-          z.setVelocity(0, 0)
-        }
-        if (d < 250) anyZombieNear = true
-      }
-    })
-
-    // Zombie walk cycle — by jarak tempuh (anti sliding), tiap zombie fase acak (ga serempak)
-    this.zombies.forEach((z) => {
-      if (z.isBoss) return
-      const zPhase = (z.getData('animPhase') as number) ?? 0
-      const zSpeed = Math.hypot(z.body!.velocity.x, z.body!.velocity.y)
-      const zDist = (z.getData('animDist') as number) ?? 0
-      z.setData('animDist', zDist + zSpeed * (this.game.loop.delta / 1000))
-      const frame = Math.floor(z.getData('animDist') / (DISPLAY_TILE / 4) + zPhase) % 4
-      z.setFrame(frame)
-    })
-
-    // Musik: zombie dekat → track zombie/boss, aman → track bab
-    const chapterTheme = CHAPTER_MUSIC[LOCATIONS[this.chapter].theme] ?? 'gang'
-    if (anyZombieNear) {
-      const combatTheme: MusicTheme = this.zombies.some((z) => z.isBoss) ? 'boss' : 'zombie'
-      if (this.currentMusic !== combatTheme) {
-        this.currentMusic = combatTheme
-        MusicManager.play(this, combatTheme)
-      }
-    } else if (this.currentMusic !== chapterTheme) {
-      this.currentMusic = chapterTheme
-      MusicManager.play(this, chapterTheme)
-    }
-
+  private updatePickups(adaMusuhDekat: boolean) {
     // Item pickup: overlap dengan hero → heal +1 semua party
     this.items = this.items.filter((item) => {
       if (!item.active) return false
@@ -2612,6 +2621,10 @@ export class GameScene extends Phaser.Scene {
         if (d < DISPLAY_TILE * 0.7) {
           const name = item.getData('itemType') as string
           const healAmt = (item.getData('heal') as number) ?? 1
+          // Co-op: kasih tau client item nomor berapa yang hilang
+          if (this.netRole === 'host') {
+            this.netEvents.push({ kind: 'item', idx: (item.getData('idx') as number) ?? -1 })
+          }
           this.heroes.forEach((hh) => {
             hh.hp = Math.min(hh.maxHp, hh.hp + healAmt)
           })
@@ -2734,6 +2747,14 @@ export class GameScene extends Phaser.Scene {
           })
         }
         this.sound.play('coin')
+        // Koin punya id yang sama di host & client. Yang ambil harus ngasih
+        // tau sisi lain, kalau tidak salinannya tetap nangkring di sana dan
+        // bisa diambil lagi — gold-nya dobel.
+        const coinId = (c.getData('coinId') as number) ?? -1
+        if (coinId >= 0) {
+          if (this.netRole === 'host') this.netEvents.push({ kind: 'coin', id: coinId })
+          else if (this.netRole === 'client') this.netClient?.sendCoin(coinId)
+        }
         c.destroy()
         this.updateHudHp()
         return false
@@ -2741,9 +2762,15 @@ export class GameScene extends Phaser.Scene {
       return true
     })
 
+    // Panel NPC diblokir cuma kalau musuh BENAR-BENAR nempel (200px).
+    // Dulu pakai radius musik 450px — di floor 1 ada ~49 musuh, jadi hampir
+    // selalu ada yang masuk radius dan panel toko/job nyaris ga pernah bisa
+    // kebuka. Radius musik tetap 450 karena itu memang buat suasana.
+    const musuhNempel = this.musuhDalamRadius(200)
+    void adaMusuhDekat
+
     // Shop NPC — deket → buka panel; harus keluar radius dulu biar bisa buka lagi.
-    // Ga muncul pas ada musuh dekat (anyZombieNear) — ngalangin pas diserang
-    if (this.shopNpc && this.shopNpc.active && !anyZombieNear) {
+    if (this.shopNpc && this.shopNpc.active && !musuhNempel) {
       const d = Phaser.Math.Distance.Between(this.shopNpc.x, this.shopNpc.y, this.player.x, this.player.y)
       const near = d < DISPLAY_TILE * 1.6
       if (near && !this.shopOpen && !this.shopNear && this.time.now > this.shopCooldown) {
@@ -2753,13 +2780,406 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Mang DODO — deket → buka panel ganti job (juga ga muncul pas ada musuh)
-    if (this.dodoNpc && this.dodoNpc.active && !this.shopOpen && !anyZombieNear) {
+    if (this.dodoNpc && this.dodoNpc.active && !this.shopOpen && !musuhNempel) {
       const d = Phaser.Math.Distance.Between(this.dodoNpc.x, this.dodoNpc.y, this.player.x, this.player.y)
       if (d < DISPLAY_TILE * 1.6 && !this.dodoNear) {
         this.openJobPanel()
       }
       this.dodoNear = d < DISPLAY_TILE * 1.6
     }
+  }
+
+  // Damage ke hero — armor reduction (min 1) + invuln flash + shake + zoom punch
+  private damageHero(h: HeroObj, raw: number) {
+    if (h.getData('invuln')) return
+    // Armor punya hero YANG KENA, bukan armor host. Sebelumnya semua hero
+    // dihitung pakai this.armorId, jadi client yang beli rompi tetap kena
+    // damage penuh — dan sebaliknya, client tanpa armor ikut kebal kalau
+    // host-nya pakai rompi.
+    const armor = ARMORS.find((a) => a.id === this.heroProfile(h).armorId)
+    const reduction = armor?.reduction ?? 0
+    const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
+    h.hp -= dmg
+    h.setData('invuln', true)
+    h.setAlpha(0.5)
+    h.setTint(0xffffff)
+    this.time.delayedCall(800, () => {
+      h.setData('invuln', false)
+      h.setAlpha(1)
+      h.clearTint()
+    })
+    // Net client: ga usah camera shake/zoom — hero lain gerak, bukan kita
+    if (this.netRole !== 'client') {
+      this.cameras.main.shake(100, 0.006)
+      // Zoom punch — impact kerasa, balik halus
+      this.cameras.main.setZoom(1.03)
+      this.tweens.add({
+        targets: this.cameras.main,
+        zoom: 1,
+        duration: 160,
+        ease: 'Quad.easeOut',
+      })
+      this.sound.play('hit', { volume: 0.6 })
+    }
+    if (h.hp <= 0) h.hp = 0
+  }
+
+  // Projectile musuh ranged (Kunti/Kuyang) — bolt melayang ke arah hero
+  private fireEnemyBolt(z: ZombieObj, target: HeroObj, dmg: number) {
+    const bolt = this.add.circle(z.x, z.y, 5, 0xffffff, 0.95).setDepth(6)
+    bolt.setStrokeStyle(2, 0x000000, 0.6)
+    // Lambat + mengarah ke hero saat ditembak — gampang dihindari (sidestep), tapi tetep ancaman
+    const speed = 150
+    const dist = Phaser.Math.Distance.Between(z.x, z.y, target.x, target.y)
+    const dur = Math.max(200, (dist / speed) * 1000)
+    // Snapshot posisi target saat nembak — jangan baca ulang target.x di onComplete
+    // (target = objek hero yang bergerak, bakal selalu jarak 0 dari dirinya sendiri = selalu kena)
+    const tx = target.x
+    const ty = target.y
+    this.tweens.add({
+      targets: bolt,
+      x: tx,
+      y: ty,
+      duration: dur,
+      ease: 'Linear',
+      onComplete: () => {
+        bolt.destroy()
+        // Bolt kena kalo hero masih dekat titik ledak (snapshot posisi nembak)
+        const near = this.heroes.find(
+          (h) => h.active && Phaser.Math.Distance.Between(tx, ty, h.x, h.y) < DISPLAY_TILE * 0.7
+        )
+        if (near) this.damageHero(near, dmg)
+        // Ledakan kecil di titik ledak
+        const boom = this.add.circle(tx, ty, 10, 0xffffff, 0.7).setDepth(6)
+        this.tweens.add({
+          targets: boom,
+          scale: 1.8,
+          alpha: 0,
+          duration: 180,
+          onComplete: () => boom.destroy(),
+        })
+      },
+    })
+  }
+
+  private updateHeroes() {
+    // Jaring pengaman joystick. 'pointerup' bisa kelewat di HP — jari keluar
+    // layar, notifikasi masuk, atau pointer-nya di-capture elemen lain. Kalau
+    // itu kejadian, joystickActive nyangkut true dan moveVec ga pernah nol:
+    // hero JALAN TERUS padahal jari udah lepas. Jadi jangan cuma ngandelin
+    // event — dicek langsung ke pointer-nya tiap frame.
+    if (this.joystickActive) {
+      const ptrs = (this.input.manager?.pointers ?? []) as Phaser.Input.Pointer[]
+      const masihDitekan = ptrs.some((p) => p.id === this.joystickPointerId && p.isDown)
+      if (!masihDitekan) {
+        this.joystickActive = false
+        this.joystickPointerId = null
+        this.moveVec.x = 0
+        this.moveVec.y = 0
+        this.targetMoveVec.x = 0
+        this.targetMoveVec.y = 0
+      }
+    }
+
+    // Momentum: lerp moveVec → targetMoveVec. Akselerasi & deselerasi beda —
+    // mulai jalan pelan makin cepet, stop ada slide halus dikit (natural, ga kaku)
+    //
+    // CO-OP: momentum DIMATIKAN. Hero client digerakkan host lewat
+    // updateRemoteHeroes yang set velocity langsung (tanpa momentum), dan
+    // client memprediksi dirinya juga tanpa momentum. Kalau host sendiri
+    // pakai momentum, cuma dia yang ngesot pas berhenti — itu yang kerasa
+    // "host jalan nya gak berhenti" sementara client stop mendadak. Lebih
+    // penting semua pemain dapet rasa yang sama daripada slide-nya.
+    const pakaiMomentum = this.netRole === null
+    const accel = 0.22
+    const decel = 0.18
+    const ease = this.targetMoveVec.x === 0 && this.targetMoveVec.y === 0 ? decel : accel
+    const k = pakaiMomentum ? ease : 1
+    this.moveVec.x += (this.targetMoveVec.x - this.moveVec.x) * k
+    this.moveVec.y += (this.targetMoveVec.y - this.moveVec.y) * k
+    // Stop total kalo udah mendekati 0 (anti meluncur keabadian)
+    if (Math.abs(this.moveVec.x) < 0.02) this.moveVec.x = 0
+    if (Math.abs(this.moveVec.y) < 0.02) this.moveVec.y = 0
+    const speed = (this.player.getData('moveSpeed') as number) ?? 170
+
+    // Keyboard input
+    let kx = 0
+    let ky = 0
+    if (this.cursors.left.isDown) kx = -1
+    if (this.cursors.right.isDown) kx = 1
+    if (this.cursors.up.isDown) ky = -1
+    if (this.cursors.down.isDown) ky = 1
+
+    // Net client: ga hitung physics — kirim input ke host, render dari snapshot
+    if (this.netRole === 'client' && this.netClient) {
+      const uiOpen = this.shopOpen || document.getElementById('job-panel') !== null
+      const nx = uiOpen ? 0 : kx !== 0 || ky !== 0 ? kx : this.joystickActive ? this.moveVec.x : 0
+      const ny = uiOpen ? 0 : kx !== 0 || ky !== 0 ? ky : this.joystickActive ? this.moveVec.y : 0
+      // Posisi dicatat BERSAMA nomor input-nya. Host bakal ngasih tau nomor
+      // terakhir yang dia proses, jadi nanti kita bisa bandingin posisi
+      // dia vs posisi kita di momen yang sama (lihat NetClient.ambilKoreksi).
+      const seq = this.netClient.sendInput(nx, ny)
+      if (seq) this.netClient.catatJejak(seq, this.player.x, this.player.y)
+
+      // PREDIKSI LOKAL. Dulu posisi hero sendiri 100% nunggu snapshot balik
+      // dari host: tekan tombol -> throttle -> kirim -> tick 100ms -> balik ->
+      // dirender 100ms di masa lalu. Total 250-400ms baru gerak (lewat TURN
+      // relay lebih parah) — itu yang bikin kerasa berat & ga playable.
+      // Sekarang digerakkan langsung di sini; posisi host tetap otoritas dan
+      // ditarik pelan-pelan di syncClientHeroes (rekonsiliasi).
+      const spd = (this.player.getData('moveSpeed') as number) ?? 170
+      this.player.setVelocity(nx * spd, ny * spd)
+      const jalan = nx !== 0 || ny !== 0
+      if (jalan) {
+        this.player.lastDir =
+          Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? 'right' : 'left') : ny > 0 ? 'down' : 'up'
+      }
+      const fb = { down: 0, up: 5, left: 10, right: 15 }[this.player.lastDir] ?? 0
+      if (jalan) {
+        const d = ((this.player.getData('animDist') as number) ?? 0) + spd * (this.game.loop.delta / 1000)
+        this.player.setData('animDist', d)
+        this.player.setFrame(fb + 1 + (Math.floor(d / (DISPLAY_TILE / 4)) % 4))
+      } else {
+        this.player.setFrame(fb)
+      }
+      this.updateWeaponSprite(this.player)
+      // Interaksi lokal tetap jalan walau gerak/tempur diurus host
+      // Client ga punya daftar musuh host — hitung sendiri dari salinan
+      // lokalnya, biar panel toko/job ga nongol pas lagi diserang
+      const musuhDekat = this.clientZombies.some(
+        (z) => z.active && Phaser.Math.Distance.Between(z.x, z.y, this.player.x, this.player.y) < 450
+      )
+      this.updatePickups(musuhDekat)
+      // Label & HP bar semua hero yang kelihatan di layar client — hero sendiri
+      // plus pemain lain (yang terakhir ini ga masuk this.heroes)
+      this.updateHeroLabels([this.player, ...this.clientOtherHeroes])
+      return
+    }
+
+    // Popup kebuka (shop/job) → hero berhenti total, input ga ngaruh
+    const uiOpen = this.shopOpen || document.getElementById('job-panel') !== null
+    if (uiOpen) {
+      this.targetMoveVec.x = 0
+      this.targetMoveVec.y = 0
+      this.moveVec.x = 0
+      this.moveVec.y = 0
+      this.player.setVelocity(0, 0)
+    } else if (kx !== 0 || ky !== 0) {
+      // Keyboard lagi dipencet
+      this.targetMoveVec.x = kx
+      this.targetMoveVec.y = ky
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
+    } else if (this.joystickActive) {
+      // Joystick lagi dipencet — moveVec uda di-set handler
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
+    } else {
+      // Ga ada input → momentum meluruh natural, stop halus
+      this.targetMoveVec.x = 0
+      this.targetMoveVec.y = 0
+      this.player.setVelocity(this.moveVec.x * speed, this.moveVec.y * speed)
+    }
+
+    // Arah sprite + walk cycle (4 frame per arah, gait natural)
+    const moving = Math.abs(this.player.body!.velocity.x) > 20 || Math.abs(this.player.body!.velocity.y) > 20
+    if (moving) {
+      if (Math.abs(this.player.body!.velocity.x) > Math.abs(this.player.body!.velocity.y)) {
+        this.player.lastDir = this.player.body!.velocity.x > 0 ? 'right' : 'left'
+      } else {
+        this.player.lastDir = this.player.body!.velocity.y > 0 ? 'down' : 'up'
+      }
+    }
+    // Frame walk: 4 frame per arah + idle. Layout tiap arah 5 frame [idle][w0][w1][w2][w3]
+    // down=0, up=5, left=10, right=15.
+    // Animasi by JARAK tempuh (bukan timer) — kaki sinkron posisi, ga sliding
+    const frameBase: Record<string, number> = { down: 0, up: 5, left: 10, right: 15 }
+    const base = frameBase[this.player.lastDir] ?? 0
+    const curSpeed = Math.hypot(this.player.body!.velocity.x, this.player.body!.velocity.y)
+    // Step length ~1 tile (DISPLAY_TILE) per 4 frame — gait konsisten semua speed
+    const stepLen = DISPLAY_TILE
+    this._animDist = (this._animDist ?? 0) + curSpeed * (this.game.loop.delta / 1000)
+    if (moving) {
+      this.player.setFrame(base + 1 + (Math.floor(this._animDist / (stepLen / 4)) % 4))
+      this.player.setScale(HERO_SCALE)
+    } else {
+      // Idle: frame 0 — bob halus (napas hidup), ga kaku
+      this.player.setFrame(base)
+      const bobPhase = (this.time.now / 600) * Math.PI * 2
+      const bobScale = HERO_SCALE
+      this.player.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
+    }
+
+    // Party follow — animate juga (gait sama, fase geser biar ga kaku barengan)
+    // Net: remote hero TIDAK ikut party AI — mereka dikontrol host dari input client
+    this.heroes.slice(1).forEach((h, i) => {
+      if (h.netId >= 0) return // remote hero (host side) — skip party follow
+      const leader = this.heroes[i]
+      const d = Phaser.Math.Distance.Between(h.x, h.y, leader.x, leader.y)
+      const moving = d > 8
+      let vx = 0
+      let vy = 0
+      if (moving) {
+        const angle = Phaser.Math.Angle.Between(h.x, h.y, leader.x, leader.y)
+        vx = Math.cos(angle) * 140
+        vy = Math.sin(angle) * 140
+        h.setVelocity(vx, vy)
+        // Arah sprite follower — dari velocity
+        if (Math.abs(vx) > Math.abs(vy)) h.lastDir = vx > 0 ? 'right' : 'left'
+        else h.lastDir = vy > 0 ? 'down' : 'up'
+      } else {
+        h.setVelocity(0, 0)
+      }
+      // Frame walk follower — by jarak juga, fase digeser per index biar beda
+      const fBase = frameBase[h.lastDir] ?? 0
+      if (moving) {
+        const fDist = (h.getData('animDist') as number) ?? 0
+        h.setData('animDist', fDist + Math.hypot(vx, vy) * (this.game.loop.delta / 1000))
+        h.setFrame(fBase + 1 + (Math.floor(h.getData('animDist') / (stepLen / 4) + (i + 1) * 0.25)) % 4)
+        h.setScale(HERO_SCALE)
+      } else {
+        // Idle bob follower — fase geser biar ga serempak sama leader
+        h.setFrame(fBase)
+        const bobPhase = (this.time.now / 600) * Math.PI * 2 + (i + 1) * 0.9
+        const bobScale = HERO_SCALE
+        h.setScale(bobScale, bobScale * (1 - 0.035 * (Math.sin(bobPhase) * 0.5 + 0.5)))
+      }
+    })
+
+    // Senjata ngikut tiap hero (posisi, arah, depth)
+    this.heroes.forEach((h) => this.updateWeaponSprite(h))
+
+    this.updateHeroLabels(this.heroes)
+
+    // Boss bar
+    this.zombies.forEach((z) => {
+      const bossBar = z.getData('bossBar') as Phaser.GameObjects.Graphics
+      if (bossBar) {
+        bossBar.clear()
+        const w = 200
+        const hgt = 14
+        const pct = Math.max(0, z.hp / 15)
+        bossBar.fillStyle(0x000000, 0.7)
+        bossBar.fillRect(this.scale.width / 2 - w / 2, 20, w, hgt)
+        bossBar.fillStyle(0xe74c3c, 1)
+        bossBar.fillRect(this.scale.width / 2 - w / 2, 20, w * pct, hgt)
+        bossBar.lineStyle(2, 0xffffff, 0.8)
+        bossBar.strokeRect(this.scale.width / 2 - w / 2, 20, w, hgt)
+      }
+    })
+
+    // Zombie AI — chase player terdekat + HP bar tiap zombie
+    let anyZombieNear = false
+    this.zombies.forEach((z) => {
+      // HP bar darah di atas kepala
+      const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
+      if (zbar) {
+        zbar.clear()
+        const w = z.isBoss ? 60 : (z.getData('barW') as number) ?? 26
+        const hgt = 4
+        const pct = Math.max(0, z.hp / z.maxHp)
+        const bx = z.x - w / 2
+        const by = z.y - DISPLAY_TILE - 14
+        zbar.fillStyle(0x000000, 0.6)
+        zbar.fillRect(bx, by, w, hgt)
+        zbar.fillStyle(pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c, 1)
+        zbar.fillRect(bx, by, w * pct, hgt)
+        zbar.lineStyle(1, 0xffffff, 0.4)
+        zbar.strokeRect(bx, by, w, hgt)
+      }
+      // Name label ikut zombie
+      const zn = z.getData('zName') as Phaser.GameObjects.Text | undefined
+      if (zn) zn.setPosition(z.x, z.y - DISPLAY_TILE - 22)
+      // Knockback pause — pas kena pukulan, AI ga override velocity (120ms)
+      const kbUntil = (z.getData('kbUntil') as number) ?? 0
+      if (this.time.now < kbUntil) return
+      const trait = (z.getData('trait') as string) ?? ''
+      if (z.isBoss) {
+        // boss chase player
+        const d = Phaser.Math.Distance.Between(z.x, z.y, this.player.x, this.player.y)
+        if (d < 400) {
+          const angle = Phaser.Math.Angle.Between(z.x, z.y, this.player.x, this.player.y)
+          z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
+        } else {
+          z.setVelocity(0, 0)
+        }
+        if (d < 450) anyZombieNear = true
+        // Boss pemanggil (Leak, Raja Zombie): sesekali munculin minion di
+        // sekitarnya. Dibatasi biar layar ga penuh & FPS ga jatuh.
+        if (trait === 'summon' && d < 420) this.panggilMinion(z)
+      } else {
+        // zombie gerak acak, kadang chase
+        const nearest = this.heroes.reduce((a, b) =>
+          Phaser.Math.Distance.Between(z.x, z.y, a.x, a.y) < Phaser.Math.Distance.Between(z.x, z.y, b.x, b.y) ? a : b
+        )
+        const d = Phaser.Math.Distance.Between(z.x, z.y, nearest.x, nearest.y)
+        const zAtkType = z.getData('atkType') as string
+        if (zAtkType === 'ranged') {
+          // Ranged zombie — jaga jarak: deketin kalo jauh, mundur kalo kegencet, stop & tembak kalo pas
+          const range = (z.getData('atkRange') as number) ?? 160
+          if (d > range * 0.9) {
+            const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
+            z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
+          } else if (d < DISPLAY_TILE * 1.2) {
+            const angle = Phaser.Math.Angle.Between(nearest.x, nearest.y, z.x, z.y)
+            z.setVelocity(Math.cos(angle) * z.speed * 0.7, Math.sin(angle) * z.speed * 0.7)
+          } else {
+            z.setVelocity(0, 0)
+          }
+        } else if (trait === 'charge') {
+          // Menerjang: diam mengintai, lalu lari kencang sebentar. Jeda
+          // antar-terjangan bikin dia kebaca "ngambil ancang-ancang", bukan
+          // cuma musuh cepat biasa.
+          const sampai = (z.getData('chargeUntil') as number) ?? 0
+          const next = (z.getData('chargeNext') as number) ?? 0
+          if (this.time.now < sampai) {
+            const a = (z.getData('chargeAng') as number) ?? 0
+            z.setVelocity(Math.cos(a) * z.speed * 3.1, Math.sin(a) * z.speed * 3.1)
+          } else if (d < 320 && this.time.now > next) {
+            z.setData('chargeAng', Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y))
+            z.setData('chargeUntil', this.time.now + 620)
+            z.setData('chargeNext', this.time.now + 2400)
+            z.setVelocity(0, 0)
+          } else if (d < 260) {
+            const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
+            z.setVelocity(Math.cos(angle) * z.speed * 0.45, Math.sin(angle) * z.speed * 0.45)
+          } else {
+            z.setVelocity(0, 0)
+          }
+        } else if (d < 220) {
+          const angle = Phaser.Math.Angle.Between(z.x, z.y, nearest.x, nearest.y)
+          z.setVelocity(Math.cos(angle) * z.speed, Math.sin(angle) * z.speed)
+        } else {
+          z.setVelocity(0, 0)
+        }
+        if (d < 250) anyZombieNear = true
+      }
+    })
+
+    // Zombie walk cycle — by jarak tempuh (anti sliding), tiap zombie fase acak (ga serempak)
+    this.zombies.forEach((z) => {
+      if (z.isBoss) return
+      const zPhase = (z.getData('animPhase') as number) ?? 0
+      const zSpeed = Math.hypot(z.body!.velocity.x, z.body!.velocity.y)
+      const zDist = (z.getData('animDist') as number) ?? 0
+      z.setData('animDist', zDist + zSpeed * (this.game.loop.delta / 1000))
+      const frame = Math.floor(z.getData('animDist') / (DISPLAY_TILE / 4) + zPhase) % 4
+      z.setFrame(frame)
+    })
+
+    // Musik: zombie dekat → track zombie/boss, aman → track bab
+    const chapterTheme = CHAPTER_MUSIC[LOCATIONS[this.chapter].theme] ?? 'gang'
+    if (anyZombieNear) {
+      const combatTheme: MusicTheme = this.zombies.some((z) => z.isBoss) ? 'boss' : 'zombie'
+      if (this.currentMusic !== combatTheme) {
+        this.currentMusic = combatTheme
+        MusicManager.play(this, combatTheme)
+      }
+    } else if (this.currentMusic !== chapterTheme) {
+      this.currentMusic = chapterTheme
+      MusicManager.play(this, chapterTheme)
+    }
+
+    // Ambil item / peti / koin (dipakai host & client)
+    this.updatePickups(anyZombieNear)
 
     // Overlap: zombie melee hit hero terdekat (ranged zombie ga nyerang dari deket — dia tembak dari jauh)
     this.zombies.forEach((z) => {
@@ -2767,6 +3187,23 @@ export class GameScene extends Phaser.Scene {
       this.heroes.forEach((h) => {
         const d = Phaser.Math.Distance.Between(z.x, z.y, h.x, h.y)
         if (d < DISPLAY_TILE * 0.8) {
+          // Tuyul: nyolong gold terus kabur, bukan mukul. Ada jeda biar ga
+          // nguras dompet dalam sedetik pas dia nempel.
+          if (z.getData('trait') === 'thief') {
+            const next = (z.getData('curiNext') as number) ?? 0
+            if (this.time.now > next && this.gold > 0) {
+              z.setData('curiNext', this.time.now + 1400)
+              const curi = Math.min(this.gold, Phaser.Math.Between(1, 3))
+              this.gold -= curi
+              this.showFloatingText(h.x, h.y - 24, `-${curi} dicuri!`, '#ff9f4d')
+              this.updateHudHp()
+              // Kabur sebentar setelah berhasil nyolong
+              const a = Phaser.Math.Angle.Between(h.x, h.y, z.x, z.y)
+              z.setVelocity(Math.cos(a) * z.speed * 2, Math.sin(a) * z.speed * 2)
+              z.setData('kbUntil', this.time.now + 500)
+            }
+            return
+          }
           this.damageHero(h, z.damage)
         }
       })
@@ -2789,6 +3226,17 @@ export class GameScene extends Phaser.Scene {
 
     // Player mati?
     if (this.player.hp <= 0) {
+      if (this.netRole === 'client') {
+        // Client mati → respawn floor sama (host tetap jalan)
+        this.scene.restart()
+        return
+      }
+      if (this.netHost) {
+        // Host mati → room bubar, semua balik lobby
+        this.netHost.cleanup()
+        this.registry.remove('netRole')
+        this.registry.remove('netHost')
+      }
       this.submitRun()
       this.scene.start('GameOver')
       return
@@ -2801,7 +3249,21 @@ export class GameScene extends Phaser.Scene {
       if (!this.gameWon) {
         this.gameWon = true
         this.sound.play('door', { volume: 0.6 })
-        if (this.mode === 'adventure') {
+        if (this.netRole === 'client') {
+          // Client: minta host pindah floor — tunggu broadcast event (host autoritatif)
+          this.netClient?.sendFloor(this.netFloor + 1)
+          return
+        } else if (this.netHost) {
+          // Host: floor naik + kirim event sekarang (biar sampe sebelum restart)
+          this.floor += 1
+          this.netFloor = this.floor
+          // WAJIB dicatat sebelum restart — create() baca dari sini, bukan save
+          this.registry.set('netFloor', this.floor)
+          saveGame(this.buildSave(this.chapter))
+          this.netEvents.push({ kind: 'floor', floor: this.floor })
+          this.sendNetSnapshot()
+          this.scene.restart()
+        } else if (this.mode === 'adventure') {
           // Adventure endless — floor berikutnya, map baru procedural
           this.floor += 1
           saveGame(this.buildSave(this.chapter))
@@ -2916,6 +3378,410 @@ export class GameScene extends Phaser.Scene {
     })
   }
 
+  // ===== Net methods — co-op host/client =====
+  private initNetSnapshotTimer() {
+    if (this.netSnapshotTimer) return
+    this.netSnapshotTimer = this.time.addEvent({
+      // 20x/detik (dulu 10, lalu 15). Snapshot udah di-cull + dipadatkan
+      // (~640B), jadi 20Hz cuma ~13 KB/detik per client — murah. Makin rapat
+      // snapshot, makin kecil buffer interpolasi yang dibutuhkan client,
+      // dan itu langsung ngurangin delay yang kerasa pas mukul musuh.
+      delay: 50,
+      loop: true,
+      callback: () => this.sendNetSnapshot(),
+    })
+  }
+
+  // Host: kirim snapshot full state + event ke semua client
+  private sendNetSnapshot() {
+    const host = this.netHost
+    if (!host || !this.netReady) return
+    const events = this.flushNetEvents()
+    const heroes = this.buildHeroNetStates()
+    const semuaZombie = this.buildZombieNetStates()
+    const seq = host.nextSeq()
+
+    // Tiap client cuma dikirimi musuh di sekitar hero-nya sendiri. Dulu semua
+    // musuh (bisa 220 di floor dalam) dikirim ke semua orang tiap 100ms —
+    // itu penyumbang terbesar trafik, dan client ga bisa lihat 90%-nya.
+    for (const netId of host.clientIds()) {
+      const me = heroes.find((h) => h.id === netId)
+      const dekat = me
+        ? semuaZombie.filter(
+            (z) => Math.abs(z.x - me.x) < CULL_RADIUS && Math.abs(z.y - me.y) < CULL_RADIUS
+          )
+        : semuaZombie
+      host.sendSnapshotTo(netId, seq, heroes, dekat, events, this.floor)
+    }
+  }
+
+  private buildHeroNetStates(): HeroNetState[] {
+    return this.heroes.map((h) => ({
+      id: h.netId,
+      heroId: h.heroId,
+      x: h.x,
+      y: h.y,
+      lastDir: h.lastDir,
+      moving: Math.abs((h.body as Phaser.Physics.Arcade.Body).velocity.x) > 20 || Math.abs((h.body as Phaser.Physics.Arcade.Body).velocity.y) > 20,
+      hp: Math.round(h.hp),
+      maxHp: Math.round(h.maxHp),
+      level: this.level,
+    }))
+  }
+
+  private buildZombieNetStates(): ZombieNetState[] {
+    return this.zombies.map((z) => ({
+      id: z.id,
+      key: z.texture.key,
+      x: z.x,
+      y: z.y,
+      hp: Math.round(z.hp),
+      maxHp: Math.round(z.maxHp),
+      isBoss: !!z.isBoss,
+    }))
+  }
+
+  private flushNetEvents(): NetEvent[] {
+    const evts = this.netEvents
+    this.netEvents = []
+    return evts
+  }
+
+  // Host: jalankan remote hero dari input client (movement by velocity, tanpa AI)
+  private updateRemoteHeroes() {
+    const host = this.netHost
+    if (!host) return
+    this.remoteHeroes.forEach((rh) => {
+      const inp = host.getInput(rh.netId)
+      const sp = (rh.getData('moveSpeed') as number) ?? 170
+      // Panel toko/job HOST tidak boleh membekukan hero orang lain. Dulu di
+      // sini dicek `this.shopOpen` — itu UI host, jadi begitu host buka toko,
+      // semua client langsung ketahan di tempat padahal mereka lagi jalan
+      // (client-nya sendiri tetap memprediksi maju, terus ditarik balik).
+      // Client udah ngirim input (0,0) sendiri kalau panelnya yang kebuka.
+      if (inp.x === 0 && inp.y === 0) {
+        rh.setVelocity(0, 0)
+      } else {
+        rh.setVelocity(inp.x * sp, inp.y * sp)
+        rh.lastDir = this.dirFromAngle(Math.atan2(inp.y, inp.x))
+      }
+      const body = rh.body as Phaser.Physics.Arcade.Body
+      const cur = Math.hypot(body.velocity.x, body.velocity.y)
+      const base = { down: 0, up: 5, left: 10, right: 15 }[rh.lastDir] ?? 0
+      if (cur > 20) {
+        const fDist = (rh.getData('animDist') as number) ?? 0
+        rh.setData('animDist', fDist + cur * (this.game.loop.delta / 1000))
+        rh.setFrame(base + 1 + (Math.floor((rh.getData('animDist') as number) / (DISPLAY_TILE / 4)) % 4))
+      } else {
+        rh.setFrame(base)
+      }
+      this.updateWeaponSprite(rh)
+    })
+  }
+
+  // Client: bikin/update sprite dari latestHeroes (render buffer)
+  private syncClientHeroes() {
+    const st = this.netClient?.getRenderState()
+    if (!st) return
+    // Join tengah: host uda di floor lain — rebuild map biar match
+    // HANYA maju. Dulu `!==`, jadi kalau host sempat kirim floor lebih kecil
+    // (mis. 0 dari save lama) client restart tiap frame — layar kedip-kedip
+    // dan hero ga pernah sempat gerak. Sekarang mundur/janggal diabaikan.
+    const hostFloor = this.netClient?.getFloor() ?? 1
+    if (hostFloor > this.floor) {
+      this.floor = hostFloor
+      this.netFloor = hostFloor
+      // netFloor yang dibaca create() — 'floor' biasa ga kepakai di mode net
+      this.registry.set('netFloor', hostFloor)
+      this.registry.set('floor', hostFloor)
+      this.scene.restart()
+      return
+    }
+    const states = st.heroes
+    states.forEach((s) => {
+      if (s.id === this.myNetId) {
+        if (!this.clientMyHero) this.spawnClientHero(s)
+      } else {
+        const existing = this.clientOtherHeroes.find((h) => h.netId === s.id)
+        if (!existing) this.spawnClientHero(s)
+      }
+    })
+    this.clientOtherHeroes = this.clientOtherHeroes.filter((o) => {
+      if (!states.some((s) => s.id === o.netId)) {
+        this.cleanupClientHero(o)
+        return false
+      }
+      return true
+    })
+    states.forEach((s) => {
+      const punyaSendiri = s.id === this.myNetId
+      const target = punyaSendiri ? this.clientMyHero : this.clientOtherHeroes.find((o) => o.netId === s.id)
+      if (!target) return
+
+      if (punyaSendiri) {
+        // Hero sendiri digerakkan prediksi lokal, JANGAN di-set dari snapshot.
+        // Yang dikoreksi cuma selisih hasil rekonsiliasi: host ngasih tau
+        // input nomor berapa yang dia pakai, dan NetClient bandingin posisi
+        // host itu dengan posisi kita di momen yang sama. Kalau prediksinya
+        // benar hasilnya nol — berapa pun latensinya. Ini yang bikin ga ada
+        // lagi tarikan mundur pas berhenti (dulu selisihnya cuma beda waktu).
+        const kor = this.netClient?.ambilKoreksi(this.myNetId)
+        if (kor) {
+          if (kor.jauh > 140) {
+            // Kelewat jauh = beneran desync (nabrak tembok / paket hilang):
+            // langsung pindah, ga usah dihalusin
+            target.x += kor.x
+            target.y += kor.y
+            this.netClient?.geserJejak(kor.x, kor.y)
+            this.clientErrX = 0
+            this.clientErrY = 0
+          } else if (kor.jauh > 1.5) {
+            this.clientErrX = kor.x
+            this.clientErrY = kor.y
+          } else {
+            this.clientErrX = 0
+            this.clientErrY = 0
+          }
+        }
+        // Sisa selisih dicicil tiap frame, jadi geraknya ga kelihatan.
+        // Riwayat jejak digeser sebesar cicilan — kalau tidak, snapshot
+        // berikutnya bakal nagih selisih yang sama untuk kedua kalinya.
+        if (this.clientErrX !== 0 || this.clientErrY !== 0) {
+          const ax = this.clientErrX * 0.12
+          const ay = this.clientErrY * 0.12
+          target.x += ax
+          target.y += ay
+          this.netClient?.geserJejak(ax, ay)
+          this.clientErrX -= ax
+          this.clientErrY -= ay
+          if (Math.abs(this.clientErrX) < 0.05) this.clientErrX = 0
+          if (Math.abs(this.clientErrY) < 0.05) this.clientErrY = 0
+        }
+        // HP tetap otoritas host
+        target.hp = s.hp
+        target.maxHp = s.maxHp
+      } else {
+        target.x = s.x
+        target.y = s.y
+        target.lastDir = s.lastDir
+        target.hp = s.hp
+        target.maxHp = s.maxHp
+        const base = { down: 0, up: 5, left: 10, right: 15 }[s.lastDir] ?? 0
+        target.setFrame(s.moving ? base + 1 + (Math.floor(this.time.now / 120) % 4) : base)
+        this.updateWeaponSprite(target)
+      }
+    })
+  }
+
+  // Label nama + HP bar nempel di atas hero.
+  //
+  // Dulu ini cuma jalan buat `this.heroes`, dan itu isinya beda-beda per sisi:
+  // di host hero client ikut masuk situ (jadi namanya kelihatan), tapi di
+  // client hero hasil spawnClientHero TIDAK pernah masuk — dan cabang client
+  // di updateHeroes() sudah `return` duluan sebelum baris ini. Hasilnya di
+  // layar client label siapa pun ga pernah pindah dari titik spawn, jadi
+  // kelihatan seperti namanya ga muncul sama sekali begitu jalan menjauh.
+  private updateHeroLabels(list: HeroObj[]) {
+    list.forEach((h) => {
+      if (!h.active) return
+      h.followT?.setPosition(h.x, h.y - DISPLAY_TILE)
+      const bar = h.getData('hpBar') as Phaser.GameObjects.Graphics
+      if (bar) {
+        bar.clear()
+        const w = 30
+        const hgt = 4
+        const pct = Math.max(0, h.hp / h.maxHp)
+        bar.fillStyle(0x000000, 0.6)
+        bar.fillRect(h.x - w / 2, h.y - DISPLAY_TILE - 12, w, hgt)
+        bar.fillStyle(pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c, 1)
+        bar.fillRect(h.x - w / 2, h.y - DISPLAY_TILE - 12, w * pct, hgt)
+      }
+    })
+  }
+
+  // Nama yang ditampilkan di atas hero. Di co-op yang relevan itu nama PEMAIN
+  // ("Haqi", "Nafis"), bukan nama karakternya — dua orang bisa milih hero yang
+  // sama dan jadi ga kebedain.
+  private setNamaHero(h: HeroObj, nama: string) {
+    if (!nama || !h?.followT) return
+    h.followT.setText(nama)
+  }
+
+  // Host: [netId, nama] semua pemain, buat dikirim ke client sebagai event
+  private daftarNamaNet(): [number, string][] {
+    const list: [number, string][] = [[0, getPlayerName()]]
+    this.netHost?.eachProfile((netId, p) => {
+      if (netId !== 0 && p.name) list.push([netId, p.name])
+    })
+    return list
+  }
+
+  // Client: pasang nama ke hero yang udah ada, dan simpan buat hero yang
+  // baru muncul belakangan (event 'names' bisa datang sebelum sprite-nya ada)
+  private namaNet = new Map<number, string>()
+  private terapkanNamaNet(list: [number, string][]) {
+    for (const [id, nama] of list) this.namaNet.set(id, nama)
+    if (this.clientMyHero) this.setNamaHero(this.clientMyHero, this.namaNet.get(this.myNetId) ?? '')
+    this.clientOtherHeroes.forEach((o) => this.setNamaHero(o, this.namaNet.get(o.netId) ?? ''))
+  }
+
+  private spawnClientHero(s: HeroNetState) {
+    const heroDef = HEROES.find((h) => h.id === s.heroId) ?? HEROES[0]
+    const rh = this.createHero(heroDef, s.x, s.y)
+    rh.netId = s.id
+    rh.hp = s.hp
+    rh.maxHp = s.maxHp
+    // Nama pemain kalau daftarnya udah nyampe (bisa nyusul lewat event 'names')
+    this.setNamaHero(rh, this.namaNet.get(s.id) ?? '')
+    if (s.id === this.myNetId) this.clientMyHero = rh
+    else this.clientOtherHeroes.push(rh)
+  }
+
+  private cleanupClientHero(o: HeroObj) {
+    const bar = o.getData('hpBar') as Phaser.GameObjects.Graphics | undefined
+    if (bar) {
+      bar.destroy()
+      this.hpTexts = this.hpTexts.filter((b) => b !== bar)
+    }
+    o.followT?.destroy()
+    o.weaponSpr?.destroy()
+    o.destroy()
+  }
+
+  // Client: sinkronkan zombie dari snapshot (spawn/update/hapus)
+  private syncClientZombies() {
+    const st = this.netClient?.getRenderState()
+    if (!st) return
+    const states = st.zombies.filter((z) => z.id >= 0)
+    states.forEach((s) => {
+      if (!this.clientZombies.some((cz) => cz.id === s.id)) this.spawnClientZombie(s)
+    })
+    this.clientZombies = this.clientZombies.filter((cz) => {
+      if (!states.some((s) => s.id === cz.id)) {
+        const zbar = cz.getData('zBar') as Phaser.GameObjects.Graphics | undefined
+        if (zbar) {
+          zbar.destroy()
+          this.zombieBars = this.zombieBars.filter((b) => b !== zbar)
+        }
+        const zn = cz.getData('zName') as Phaser.GameObjects.Text | undefined
+        zn?.destroy()
+        cz.destroy()
+        return false
+      }
+      return true
+    })
+    states.forEach((s) => {
+      const cz = this.clientZombies.find((z) => z.id === s.id)
+      if (!cz) return
+      cz.x = s.x
+      cz.y = s.y
+      cz.hp = s.hp
+      cz.maxHp = s.maxHp
+      this.updateZombieBar(cz)
+    })
+  }
+
+  private spawnClientZombie(s: ZombieNetState) {
+    const cz = this.physics.add.sprite(s.x, s.y, s.key) as ZombieObj
+    // WAJIB: tanpa depth, sprite jatuh ke 0 dan ketimbun layer map (0–4.5).
+    // Gejalanya musuh ga kelihatan tapi nama & bar darahnya muncul (depth 55/56),
+    // plus kelap-kelip di bangunan karena sprite lewat di sela-sela layer map.
+    cz.setDepth(s.isBoss ? 6 : 5)
+    cz.setScale(s.isBoss ? DISPLAY_TILE / 48 : 1)
+    cz.id = s.id
+    cz.hp = s.hp
+    cz.maxHp = s.maxHp
+    cz.isBoss = s.isBoss
+    cz.setData('barW', s.isBoss ? 30 : 16)
+    cz.setData('baseScale', s.isBoss ? DISPLAY_TILE / 48 : 1)
+    // Nama label
+    const zname = this.add
+      .text(s.x, s.y - DISPLAY_TILE - 12, namaMusuh(s.key), {
+        fontFamily: '"Pixelify Sans", sans-serif',
+        fontSize: '11px',
+        color: s.isBoss ? '#ff6b6b' : '#ffd93d',
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(56)
+    cz.setData('zName', zname)
+    const bar = this.add.graphics().setDepth(55)
+    cz.setData('zBar', bar)
+    this.zombieBars.push(bar)
+    this.clientZombies.push(cz)
+  }
+
+  // HP bar zombie (client & host share draw style)
+  private updateZombieBar(z: ZombieObj) {
+    const zbar = z.getData('zBar') as Phaser.GameObjects.Graphics | undefined
+    if (!zbar) return
+    zbar.clear()
+    const w = z.isBoss ? 60 : (z.getData('barW') as number) ?? 26
+    const hgt = 4
+    const pct = Math.max(0, z.hp / Math.max(1, z.maxHp))
+    const bx = z.x - w / 2
+    const by = z.y - DISPLAY_TILE - 14
+    zbar.fillStyle(0x000000, 0.6)
+    zbar.fillRect(bx, by, w, hgt)
+    zbar.fillStyle(pct > 0.5 ? 0x2ecc71 : pct > 0.25 ? 0xf1c40f : 0xe74c3c, 1)
+    zbar.fillRect(bx, by, w * pct, hgt)
+    zbar.lineStyle(1, 0xffffff, 0.4)
+    zbar.strokeRect(bx, by, w, hgt)
+    const zn = z.getData('zName') as Phaser.GameObjects.Text | undefined
+    if (zn) zn.setPosition(z.x, z.y - DISPLAY_TILE - 22)
+  }
+
+  // Client: replay net events (damage float, kill, loot) untuk feel lokal
+  private applyClientEvents() {
+    const evts = this.netClient?.drainEvents() ?? []
+    for (const e of evts) {
+      if (e.kind === 'float') {
+        this.showFloatingText(e.x, e.y, e.text, e.color)
+      } else if (e.kind === 'kill') {
+        this.showFloatingText(e.x, e.y, `+${e.gold} 💰`, '#ffd93d')
+        // Koin dijatuhkan lokal di posisi musuh mati. Dulu ga ada sama sekali
+        // di client — koin cuma dibikin host dan ga pernah dikirim.
+        // id-nya ikut dari host, jadi koin yang sama bisa dicoret dua-duanya.
+        if (e.gold > 0) {
+          const bagi = bagiKoin(e.gold)
+          this.coins.push(...dropCoins(this, e.x, e.y, bagi.count, e.coin0 ?? -1, bagi.per, bagi.lebih))
+        }
+      } else if (e.kind === 'floor') {
+        // Host naikin floor → client ikut + rebuild map
+        this.floor = e.floor
+        this.netFloor = e.floor
+        this.registry.set('netFloor', e.floor)
+        this.registry.set('floor', e.floor)
+        this.scene.restart()
+      } else if (e.kind === 'item') {
+        // Item diambil di host — hilangkan yang indeksnya sama di sini.
+        // Bisa dicocokkan lewat indeks karena penempatannya ber-seed identik.
+        this.items = this.items.filter((it) => {
+          if (((it.getData('idx') as number) ?? -1) !== e.idx) return true
+          this.sound.play('pickup', { volume: 0.5 })
+          it.destroy()
+          return false
+        })
+      } else if (e.kind === 'chest') {
+        this.chests = this.chests.filter((ch) => {
+          if (((ch.getData('idx') as number) ?? -1) !== e.idx) return true
+          ch.destroy()
+          return false
+        })
+      } else if (e.kind === 'names') {
+        this.terapkanNamaNet(e.list)
+      } else if (e.kind === 'coin') {
+        // Koin ini udah diambil orang lain — buang salinan lokalnya.
+        this.coins = this.coins.filter((c) => {
+          if (((c.getData('coinId') as number) ?? -1) !== e.id) return true
+          c.destroy()
+          return false
+        })
+      }
+    }
+  }
+
   update() {
     if (Phaser.Input.Keyboard.JustDown(this.attackKey)) {
       this.openStats()
@@ -2923,8 +3789,27 @@ export class GameScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.statsKey)) {
       this.openStats()
     }
-    // Auto-attack: serang musuh terdekat dalam range, timer per karakter
-    this.autoAttack()
+    // Auto-attack: HOST doang. Dulu client ikut nyerang salinan musuh lokalnya
+    // sendiri — efeknya: koin muncul dari kill sendiri (bukan dari host), musuh
+    // hilang lalu balik lagi pas snapshot masuk, dan yang paling kerasa:
+    // meleeStrike punya lunge yang `setPosition(lungeFrom...)` di akhir tween,
+    // jadi hero disentak balik ke posisi awal serangan tiap ~500ms — itu
+    // "ketarik karet" yang kamu rasain.
+    if (this.netRole !== 'client') {
+      this.autoAttack()
+    }
+    // Net: client render snapshot, host jalankan remote hero + kirim snapshot
+    if (this.netRole === 'client' && this.netClient) {
+      this.syncClientHeroes()
+      this.syncClientZombies()
+      this.applyClientEvents()
+      this.serangVisualClient()
+      // Camera ikut hero sendiri (client) — update di sini biar ga dishake
+      this.cameras.main.centerOn(this.player.x, this.player.y)
+    } else if (this.netRole === 'host' && this.netHost) {
+      // Host: aplikasikan input client ke remote hero (snapshot dikirim timer)
+      this.updateRemoteHeroes()
+    }
     this.updateHeroes()
 
     // HUD HP bar sinkron tiap frame

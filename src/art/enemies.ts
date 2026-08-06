@@ -1,472 +1,545 @@
 import Phaser from 'phaser'
-import { tone, shade } from './palette'
+import { tone, shade, INK, ovalPx, ovalTopPx, rrPx, pxRect as px } from './palette'
+import { ENEMIES, BOSS_FRAME, type ArtSpec, type EnemySpec } from '../enemies_data'
 
-// ===== Musuh HD — 48x48 native (dulu 24x24 / 32x32 di-scale) =====
-// Semua digambar di frame yang sama; besar-kecilnya diatur dari seberapa penuh
-// dia ngisi frame, bukan dari setScale. Jadi scale di GameScene seragam
-// (DISPLAY_TILE/48) dan Brute/Buto Ijo tetep kelihatan lebih gede dari Tuyul.
+// ===== Musuh chibi — digambar dari resep, bukan satu fungsi per musuh =====
+// Dulu tiap musuh punya fungsi gambarnya sendiri (9 musuh = 9 fungsi, ~470
+// baris). Buat 35+ musuh cara itu ga kepakai, dan gayanya jadi ga seragam.
+//
+// Sekarang: 6 bentuk dasar + tempelan fitur. Musuh baru cukup nambah satu
+// baris data di enemies_data.ts.
+//
+// Semua digambar di ruang 48x48. Boss pakai frame 96 — di-scale 2x PERSIS
+// (integer), jadi tetap tajam per pixel, cuma tiap pixel jadi 2x2.
 
 export const EFRAME = 48
 const GROUND = 45
 
-function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
-  ctx.fillStyle = color
-  ctx.fillRect(x, y, w, h)
-}
-
-function shadow(ctx: CanvasRenderingContext2D, ox: number, rx: number) {
-  ctx.fillStyle = 'rgba(0,0,0,0.28)'
+// Semua musuh punya mata menyala + bayangan: dua hal ini yang bikin sekumpulan
+// bentuk beda-beda tetap kebaca sebagai "satu keluarga musuh".
+function bayangan(ctx: CanvasRenderingContext2D, cx: number, rx: number, y = GROUND) {
+  ctx.fillStyle = 'rgba(0,0,0,0.30)'
   ctx.beginPath()
-  ctx.ellipse(ox + 24, GROUND, rx, rx * 0.32, 0, 0, Math.PI * 2)
+  ctx.ellipse(cx, y, rx, Math.max(2, rx * 0.32), 0, 0, Math.PI * 2)
   ctx.fill()
 }
 
-// Kaki dua batang dengan langkah bergantian
-function legs(
-  ctx: CanvasRenderingContext2D,
-  ox: number,
-  top: number,
-  hgt: number,
-  step: number,
-  hex: string,
-  spread = 6
-) {
-  const t = tone(hex)
-  const a = step % 2 === 0 ? 2 : 0
-  const b = step % 2 === 0 ? 0 : 2
-  px(ctx, ox + 24 - spread - 3, top + a, 7, hgt - a, t.out)
-  px(ctx, ox + 24 - spread - 2, top + a, 5, hgt - a - 1, t.base)
-  px(ctx, ox + 24 + spread - 4, top + b, 7, hgt - b, t.out)
-  px(ctx, ox + 24 + spread - 3, top + b, 5, hgt - b - 1, t.base)
-}
-
-// Lengan menjulur ke depan (khas zombie)
-function reachingArms(ctx: CanvasRenderingContext2D, ox: number, y: number, hex: string, sway: number) {
-  const t = tone(hex)
-  px(ctx, ox + 8, y + sway, 8, 5, t.out)
-  px(ctx, ox + 9, y + 1 + sway, 6, 3, t.base)
-  px(ctx, ox + 32, y - sway, 8, 5, t.out)
-  px(ctx, ox + 33, y + 1 - sway, 6, 3, t.base)
-}
-
-// Mata menyala — dipakai hampir semua musuh
-function glowEyes(ctx: CanvasRenderingContext2D, ox: number, y: number, color: string, gap = 8, sz = 3) {
-  const cx = ox + 24
-  px(ctx, cx - gap - sz + 1, y, sz, sz, color)
-  px(ctx, cx + gap - 1, y, sz, sz, color)
-  px(ctx, cx - gap - sz + 1, y, 1, 1, '#ffffff')
-  px(ctx, cx + gap - 1, y, 1, 1, '#ffffff')
-}
-
-// ---- Zombie biasa: kulit hijau, baju sobek, mulut menganga ----
-function drawZombieHD(ctx: CanvasRenderingContext2D, ox: number, step: number) {
-  const skin = tone('#7fae7f')
-  const cloth = tone('#43563f')
-  const lean = step % 2 === 0 ? 0 : 1
-  shadow(ctx, ox, 11)
-  legs(ctx, ox, 33, 12, step, '#3d4a38')
-  // Badan
-  px(ctx, ox + 13, 19 + lean, 22, 15, cloth.out)
-  px(ctx, ox + 14, 20 + lean, 20, 13, cloth.base)
-  px(ctx, ox + 14, 20 + lean, 20, 2, cloth.light)
-  // Sobekan baju
-  px(ctx, ox + 18, 27 + lean, 4, 6, cloth.dark)
-  px(ctx, ox + 27, 24 + lean, 3, 5, skin.dark)
-  reachingArms(ctx, ox, 22 + lean, '#7fae7f', step % 2 === 0 ? 1 : -1)
-  // Kepala
-  px(ctx, ox + 15, 6 + lean, 18, 14, skin.out)
-  px(ctx, ox + 16, 7 + lean, 16, 12, skin.base)
-  px(ctx, ox + 28, 9 + lean, 4, 9, skin.dark)
-  px(ctx, ox + 17, 8 + lean, 5, 4, skin.light)
-  // Rambut acak-acakan
-  px(ctx, ox + 15, 4 + lean, 18, 4, '#2f3a2c')
-  px(ctx, ox + 17, 2 + lean, 3, 3, '#2f3a2c')
-  px(ctx, ox + 26, 2 + lean, 3, 3, '#2f3a2c')
-  glowEyes(ctx, ox, 11 + lean, '#ffe45e')
-  // Mulut menganga + gigi
-  px(ctx, ox + 20, 16 + lean, 9, 3, '#2a1414')
-  px(ctx, ox + 21, 16 + lean, 2, 2, '#e8e0d0')
-  px(ctx, ox + 25, 16 + lean, 2, 2, '#e8e0d0')
-  // Luka jahitan
-  px(ctx, ox + 18, 12 + lean, 4, 1, '#5f8a5f')
-}
-
-// ---- Runner: kurus, condong ke depan, rambut gondrong ----
-function drawRunnerHD(ctx: CanvasRenderingContext2D, ox: number, step: number) {
-  const skin = tone('#9cc794')
-  const cloth = tone('#5a4a3a')
-  const dash = step % 2 === 0 ? 2 : -1
-  shadow(ctx, ox, 9)
-  legs(ctx, ox, 32, 13, step, '#3a3226', 8)
-  px(ctx, ox + 15, 20, 19, 13, cloth.out)
-  px(ctx, ox + 16, 21, 17, 11, cloth.base)
-  px(ctx, ox + 16, 21, 17, 2, cloth.light)
-  // Lengan mengayun ke belakang (lari)
-  px(ctx, ox + 7 + dash, 22, 9, 4, skin.out)
-  px(ctx, ox + 8 + dash, 23, 7, 2, skin.base)
-  px(ctx, ox + 33 - dash, 24, 9, 4, skin.out)
-  px(ctx, ox + 34 - dash, 25, 7, 2, skin.base)
-  // Kepala condong
-  px(ctx, ox + 16, 7, 17, 13, skin.out)
-  px(ctx, ox + 17, 8, 15, 11, skin.base)
-  px(ctx, ox + 28, 10, 4, 8, skin.dark)
-  // Rambut gondrong nutup sisi
-  px(ctx, ox + 15, 4, 19, 6, '#241c14')
-  px(ctx, ox + 15, 8, 4, 10, '#241c14')
-  px(ctx, ox + 30, 8, 4, 9, '#241c14')
-  glowEyes(ctx, ox, 12, '#ff6b4a', 7, 3)
-  px(ctx, ox + 21, 17, 7, 2, '#2a1414')
-}
-
-// ---- Brute: bahu lebar, badan penuh frame, perban ----
-function drawBruteHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const skin = tone('#86a686')
-  const cloth = tone('#4a4a3a')
-  const b = step ? 1 : 0
-  shadow(ctx, ox, 15)
-  legs(ctx, ox, 33, 12, step ? 1 : 0, '#39392c', 9)
-  // Torso gede
-  px(ctx, ox + 7, 16 + b, 34, 19, cloth.out)
-  px(ctx, ox + 8, 17 + b, 32, 17, cloth.base)
-  px(ctx, ox + 8, 17 + b, 32, 3, cloth.light)
-  // Perban dada
-  px(ctx, ox + 10, 24 + b, 28, 3, '#cfc7b0')
-  px(ctx, ox + 10, 29 + b, 28, 2, '#b8b09a')
-  // Lengan tebal
-  px(ctx, ox + 1, 19 + b, 9, 15, skin.out)
-  px(ctx, ox + 2, 20 + b, 7, 13, skin.base)
-  px(ctx, ox + 38, 19 + b, 9, 15, skin.out)
-  px(ctx, ox + 39, 20 + b, 7, 13, skin.base)
-  // Kepala kecil di badan gede
-  px(ctx, ox + 17, 4 + b, 15, 13, skin.out)
-  px(ctx, ox + 18, 5 + b, 13, 11, skin.base)
-  px(ctx, ox + 27, 7 + b, 4, 8, skin.dark)
-  glowEyes(ctx, ox, 9 + b, '#ff4a4a', 6, 3)
-  px(ctx, ox + 20, 14 + b, 9, 2, '#2a1414')
-  // Bahu benjol
-  px(ctx, ox + 6, 15 + b, 7, 4, skin.dark)
-  px(ctx, ox + 35, 15 + b, 7, 4, skin.dark)
-}
-
-// ===== Hantu Indonesia =====
-
-// ---- Pocong: kain kafan, ikatan atas-bawah, melayang ----
-function drawPocongHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const kain = tone('#e6e6ee')
-  const f = step ? 1 : 0
-  shadow(ctx, ox, 8)
-  const y = 6 - f
-  // Badan kafan membulat
-  px(ctx, ox + 14, y + 4, 20, 33, kain.out)
-  px(ctx, ox + 15, y + 5, 18, 31, kain.base)
-  px(ctx, ox + 16, y + 6, 6, 28, kain.light)
-  px(ctx, ox + 29, y + 8, 4, 26, kain.dark)
-  // Ujung bawah meruncing
-  px(ctx, ox + 17, y + 36, 14, 3, kain.out)
-  // Ikatan tali
-  px(ctx, ox + 13, y + 3, 22, 4, '#b9a06a')
-  px(ctx, ox + 15, y + 30, 18, 3, '#b9a06a')
-  // Muka dalam bayangan kafan
-  px(ctx, ox + 18, y + 9, 12, 11, '#2b2b33')
-  glowEyes(ctx, ox, y + 12, '#fff2a8', 4, 3)
-  px(ctx, ox + 21, y + 17, 6, 2, '#0d0d12')
-}
-
-// ---- Tuyul: kecil, kepala botak besar, nyengir ----
-function drawTuyulHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const skin = tone('#c98a52')
-  const f = step ? 1 : 0
-  shadow(ctx, ox, 7)
-  // Sengaja kecil — ngisi cuma bagian tengah frame
-  legs(ctx, ox, 36, 8, step ? 1 : 0, '#6b4a2b', 4)
-  px(ctx, ox + 18, 26 - f, 12, 11, skin.out)
-  px(ctx, ox + 19, 27 - f, 10, 9, skin.base)
-  // Celana pendek
-  px(ctx, ox + 18, 33 - f, 12, 4, '#3a4a6b')
-  // Lengan kecil
-  px(ctx, ox + 13, 28 - f, 6, 4, skin.out)
-  px(ctx, ox + 29, 28 - f, 6, 4, skin.out)
-  // Kepala botak gede
-  px(ctx, ox + 14, 11 - f, 20, 16, skin.out)
-  px(ctx, ox + 15, 12 - f, 18, 14, skin.base)
-  px(ctx, ox + 29, 15 - f, 4, 10, skin.dark)
-  px(ctx, ox + 17, 13 - f, 7, 4, skin.light)
-  // Kuping caplang
-  px(ctx, ox + 11, 16 - f, 4, 6, skin.out)
-  px(ctx, ox + 33, 16 - f, 4, 6, skin.out)
-  glowEyes(ctx, ox, 17 - f, '#e63946', 6, 4)
-  // Nyengir gigi
-  px(ctx, ox + 19, 23 - f, 10, 2, '#2a1414')
-  px(ctx, ox + 20, 23 - f, 2, 2, '#ffffff')
-  px(ctx, ox + 24, 23 - f, 2, 2, '#ffffff')
-}
-
-// ---- Kunti: rambut panjang nutup muka, gaun putih, melayang ----
-function drawKuntiHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const gaun = tone('#f2f2f7')
-  const f = step ? 1 : 0
-  shadow(ctx, ox, 8)
-  const y = 5 - f
-  // Gaun melebar ke bawah
-  px(ctx, ox + 16, y + 14, 16, 16, gaun.out)
-  px(ctx, ox + 17, y + 15, 14, 15, gaun.base)
-  px(ctx, ox + 13, y + 28, 22, 11, gaun.out)
-  px(ctx, ox + 14, y + 29, 20, 9, gaun.base)
-  px(ctx, ox + 15, y + 29, 5, 9, gaun.light)
-  // Ujung gaun compang-camping
-  for (let i = 0; i < 5; i++) px(ctx, ox + 15 + i * 4, y + 38, 3, i % 2 ? 3 : 1, gaun.dark)
-  // Lengan kurus
-  px(ctx, ox + 11, y + 17, 6, 12, gaun.out)
-  px(ctx, ox + 31, y + 17, 6, 12, gaun.out)
-  // Muka pucat
-  px(ctx, ox + 18, y + 5, 12, 12, '#eae4e4')
-  px(ctx, ox + 19, y + 6, 10, 10, '#f6f0f0')
-  glowEyes(ctx, ox, y + 9, '#1a1a1a', 4, 3)
-  px(ctx, ox + 22, y + 14, 4, 2, '#8a1a1a')
-  // Rambut hitam panjang — nutup sisi & turun ke bawah
-  px(ctx, ox + 15, y, 18, 8, '#111111')
-  px(ctx, ox + 14, y + 2, 5, 26, '#111111')
-  px(ctx, ox + 29, y + 2, 5, 26, '#111111')
-  px(ctx, ox + 17, y + 2, 3, 5, '#111111')
-  px(ctx, ox + 28, y + 2, 3, 5, '#111111')
-}
-
-// ---- Kuyang: kepala terbang + jeroan menjuntai ----
-function drawKuyangHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const skin = tone('#d8a48a')
-  const f = step ? 2 : 0
-  shadow(ctx, ox, 6)
-  const y = 8 - f
-  // Jeroan menjuntai
-  const organ = tone('#a83a3a')
-  px(ctx, ox + 20, y + 15, 9, 12, organ.out)
-  px(ctx, ox + 21, y + 16, 7, 10, organ.base)
-  px(ctx, ox + 22, y + 25, 5, 8, organ.out)
-  px(ctx, ox + 23, y + 26, 3, 6, organ.dark)
-  px(ctx, ox + 24, y + 32, 3, 6, organ.out)
-  // Kepala
-  px(ctx, ox + 15, y, 18, 16, skin.out)
-  px(ctx, ox + 16, y + 1, 16, 14, skin.base)
-  px(ctx, ox + 28, y + 3, 4, 11, skin.dark)
-  px(ctx, ox + 18, y + 2, 6, 4, skin.light)
-  // Rambut
-  px(ctx, ox + 15, y - 2, 18, 5, '#1c1410')
-  px(ctx, ox + 14, y + 1, 4, 9, '#1c1410')
-  px(ctx, ox + 30, y + 1, 4, 9, '#1c1410')
-  glowEyes(ctx, ox, y + 5, '#ffe45e', 5, 3)
-  // Mulut berdarah
-  px(ctx, ox + 19, y + 11, 10, 3, '#2a1414')
-  px(ctx, ox + 21, y + 13, 2, 3, '#a83a3a')
-}
-
-// ---- Drakula: jubah tinggi, kerah tegak, taring ----
-function drawDrakulaHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const jubah = tone('#3a2450')
-  const skin = tone('#e8dcd8')
-  const b = step ? 1 : 0
-  shadow(ctx, ox, 12)
-  legs(ctx, ox, 34, 11, step ? 1 : 0, '#1e1428')
-  // Jubah
-  px(ctx, ox + 10, 18 + b, 28, 19, jubah.out)
-  px(ctx, ox + 11, 19 + b, 26, 17, jubah.base)
-  px(ctx, ox + 11, 19 + b, 8, 17, jubah.light)
-  // Kerah tegak
-  px(ctx, ox + 12, 14 + b, 6, 8, jubah.dark)
-  px(ctx, ox + 30, 14 + b, 6, 8, jubah.dark)
-  // Baju dalam merah
-  px(ctx, ox + 21, 20 + b, 6, 14, '#8a1a2a')
-  // Kepala
-  px(ctx, ox + 16, 5 + b, 16, 14, skin.out)
-  px(ctx, ox + 17, 6 + b, 14, 12, skin.base)
-  px(ctx, ox + 27, 8 + b, 4, 9, skin.dark)
-  // Rambut klimis belah tengah
-  px(ctx, ox + 16, 3 + b, 16, 5, '#141018')
-  px(ctx, ox + 23, 3 + b, 2, 4, skin.dark)
-  glowEyes(ctx, ox, 10 + b, '#ff2a2a', 5, 3)
-  // Taring
-  px(ctx, ox + 20, 15 + b, 8, 2, '#2a1414')
-  px(ctx, ox + 21, 17 + b, 2, 3, '#ffffff')
-  px(ctx, ox + 25, 17 + b, 2, 3, '#ffffff')
-}
-
-// ---- Vampir: bersayap kelelawar, lebih agresif dari drakula ----
-function drawVampirHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const skin = tone('#dcd0d8')
-  const baju = tone('#8a1a2a')
-  const w = step ? 2 : 0
-  shadow(ctx, ox, 11)
-  // Sayap kelelawar
-  const sayap = tone('#2a1420')
-  px(ctx, ox + 1, 16 - w, 13, 16, sayap.out)
-  px(ctx, ox + 2, 17 - w, 11, 14, sayap.base)
-  px(ctx, ox + 34, 16 - w, 13, 16, sayap.out)
-  px(ctx, ox + 35, 17 - w, 11, 14, sayap.base)
-  // Rusuk sayap
-  px(ctx, ox + 5, 18 - w, 1, 12, sayap.dark)
-  px(ctx, ox + 9, 18 - w, 1, 12, sayap.dark)
-  px(ctx, ox + 38, 18 - w, 1, 12, sayap.dark)
-  px(ctx, ox + 42, 18 - w, 1, 12, sayap.dark)
-  legs(ctx, ox, 34, 11, step ? 1 : 0, '#1e1420')
-  // Badan
-  px(ctx, ox + 15, 18, 18, 17, baju.out)
-  px(ctx, ox + 16, 19, 16, 15, baju.base)
-  px(ctx, ox + 16, 19, 16, 2, baju.light)
-  // Kepala
-  px(ctx, ox + 16, 5, 16, 14, skin.out)
-  px(ctx, ox + 17, 6, 14, 12, skin.base)
-  px(ctx, ox + 27, 8, 4, 9, skin.dark)
-  px(ctx, ox + 16, 3, 16, 5, '#160f14')
-  glowEyes(ctx, ox, 10, '#ff2a2a', 5, 4)
-  px(ctx, ox + 19, 15, 10, 3, '#2a1414')
-  px(ctx, ox + 20, 18, 2, 3, '#ffffff')
-  px(ctx, ox + 26, 18, 2, 3, '#ffffff')
-}
-
-// ---- Buto Ijo: raksasa hijau, taring bawah, gada ----
-function drawButoIjoHD(ctx: CanvasRenderingContext2D, ox: number, step: boolean) {
-  const skin = tone('#5fae5f')
-  const b = step ? 1 : 0
-  shadow(ctx, ox, 16)
-  legs(ctx, ox, 34, 11, step ? 1 : 0, '#3a2a1a', 10)
-  // Torso raksasa ngisi hampir seluruh frame
-  px(ctx, ox + 5, 14 + b, 38, 22, skin.out)
-  px(ctx, ox + 6, 15 + b, 36, 20, skin.base)
-  px(ctx, ox + 6, 15 + b, 36, 3, skin.light)
-  px(ctx, ox + 6, 32 + b, 36, 3, skin.dark)
-  // Sarung kotak-kotak
-  px(ctx, ox + 8, 30 + b, 32, 6, '#8a3a2a')
-  for (let i = 0; i < 5; i++) px(ctx, ox + 10 + i * 7, 30 + b, 2, 6, '#5a2418')
-  // Lengan besar
-  px(ctx, ox + 0, 17 + b, 8, 17, skin.out)
-  px(ctx, ox + 1, 18 + b, 6, 15, skin.base)
-  px(ctx, ox + 40, 17 + b, 8, 17, skin.out)
-  px(ctx, ox + 41, 18 + b, 6, 15, skin.base)
-  // Kepala
-  px(ctx, ox + 16, 2 + b, 17, 14, skin.out)
-  px(ctx, ox + 17, 3 + b, 15, 12, skin.base)
-  px(ctx, ox + 28, 5 + b, 4, 9, skin.dark)
-  glowEyes(ctx, ox, 7 + b, '#ffe45e', 5, 4)
-  // Taring bawah mencuat
-  px(ctx, ox + 19, 13 + b, 11, 3, '#2a1414')
-  px(ctx, ox + 20, 15 + b, 3, 4, '#f2f2e0')
-  px(ctx, ox + 26, 15 + b, 3, 4, '#f2f2e0')
-  // Rambut jabrik merah
-  px(ctx, ox + 16, 0 + b, 17, 4, '#8a2a1a')
-  px(ctx, ox + 19, -1 + b, 3, 3, '#8a2a1a')
-  px(ctx, ox + 27, -1 + b, 3, 3, '#8a2a1a')
-}
-
-// ---- Raja Zombie (boss) — 96x96, mahkota, jubah, gede ----
-function drawBossHD(ctx: CanvasRenderingContext2D) {
-  const skin = tone('#6f9e6f')
-  const jubah = tone('#5a1a2a')
-  const emas = tone('#d4af37')
-  // Bayangan
-  ctx.fillStyle = 'rgba(0,0,0,0.32)'
-  ctx.beginPath()
-  ctx.ellipse(48, 90, 30, 9, 0, 0, Math.PI * 2)
-  ctx.fill()
-  // Kaki
-  px(ctx, 30, 68, 14, 22, tone('#2e2a1e').out)
-  px(ctx, 32, 68, 10, 20, tone('#2e2a1e').base)
-  px(ctx, 52, 68, 14, 22, tone('#2e2a1e').out)
-  px(ctx, 54, 68, 10, 20, tone('#2e2a1e').base)
-  // Jubah
-  px(ctx, 12, 34, 72, 42, jubah.out)
-  px(ctx, 14, 36, 68, 38, jubah.base)
-  px(ctx, 14, 36, 16, 38, jubah.light)
-  px(ctx, 68, 40, 12, 34, jubah.dark)
-  // Bulu jubah
-  px(ctx, 12, 34, 72, 6, '#e8e4dc')
-  for (let i = 0; i < 9; i++) px(ctx, 14 + i * 8, 40, 4, 3, '#cfc9c0')
-  // Zirah dada
-  px(ctx, 34, 44, 28, 24, emas.out)
-  px(ctx, 36, 46, 24, 20, emas.base)
-  px(ctx, 36, 46, 24, 3, emas.light)
-  px(ctx, 44, 52, 8, 8, '#8a1a1a')
-  // Lengan
-  px(ctx, 4, 40, 16, 30, skin.out)
-  px(ctx, 6, 42, 12, 26, skin.base)
-  px(ctx, 76, 40, 16, 30, skin.out)
-  px(ctx, 78, 42, 12, 26, skin.base)
-  // Kepala
-  px(ctx, 32, 12, 32, 26, skin.out)
-  px(ctx, 34, 14, 28, 22, skin.base)
-  px(ctx, 54, 18, 8, 16, skin.dark)
-  px(ctx, 36, 16, 10, 7, skin.light)
-  // Mahkota
-  px(ctx, 30, 4, 36, 9, emas.out)
-  px(ctx, 32, 6, 32, 6, emas.base)
-  px(ctx, 32, 6, 32, 2, emas.light)
-  for (const cx of [32, 44, 56]) {
-    px(ctx, cx, 0, 7, 6, emas.out)
-    px(ctx, cx + 1, 1, 5, 4, emas.base)
+function mataNyala(ctx: CanvasRenderingContext2D, cx: number, cy: number, warna: string, jarak: number, r: number) {
+  for (const dx of [-jarak, jarak]) {
+    ovalPx(ctx, cx + dx, cy, r + 1, r + 1, 'rgba(0,0,0,0.55)')
+    ovalPx(ctx, cx + dx, cy, r, r, warna)
+    px(ctx, cx + dx - 1, cy - 1, 1, 1, '#ffffff')
   }
-  px(ctx, 46, 1, 4, 4, '#e63946')
-  // Mata menyala besar
-  px(ctx, 37, 22, 8, 6, '#ff3a2a')
-  px(ctx, 51, 22, 8, 6, '#ff3a2a')
-  px(ctx, 38, 23, 3, 2, '#ffe45e')
-  px(ctx, 52, 23, 3, 2, '#ffe45e')
-  // Mulut taring
-  px(ctx, 38, 31, 20, 5, '#2a1414')
-  px(ctx, 40, 34, 4, 5, '#f2f2e0')
-  px(ctx, 46, 34, 4, 6, '#f2f2e0')
-  px(ctx, 52, 34, 4, 5, '#f2f2e0')
 }
 
-type Walker = (ctx: CanvasRenderingContext2D, ox: number, step: number) => void
-type Bobber = (ctx: CanvasRenderingContext2D, ox: number, step: boolean) => void
+// ===== Bentuk dasar =====
 
-const WALKERS: Record<string, Walker> = {
-  zombie: drawZombieHD,
-  zombie_runner: drawRunnerHD,
+// Humanoid jalan — zombie, tengkorak, tuyul, anak
+function bentukZombi(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  const baju = tone(a.baju ?? a.kulit)
+  const goyang = step % 2 === 0 ? 1 : -1
+  const angkatL = step === 0 ? 3 : step === 2 ? 0 : 1
+  const angkatR = step === 2 ? 3 : step === 0 ? 0 : 1
+
+  const kakiY = GROUND - Math.round(9 * k)
+  const badanH = Math.round(13 * k)
+  const badanW = Math.round(15 * k)
+  const badanY = kakiY - badanH + 2
+  const kepalaR = Math.round(9 * k)
+  const kepalaCy = badanY - kepalaR + 2
+
+  bayangan(ctx, cx, Math.round(9 * k))
+
+  // Kaki
+  const lebarKaki = Math.max(3, Math.round(5 * k))
+  rrPx(ctx, cx - Math.round(6 * k), kakiY - angkatL, lebarKaki, Math.round(10 * k), 2, baju.out)
+  rrPx(ctx, cx + Math.round(6 * k) - lebarKaki, kakiY - angkatR, lebarKaki, Math.round(10 * k), 2, baju.out)
+
+  // Badan
+  rrPx(ctx, cx - badanW / 2, badanY, badanW, badanH, Math.round(4 * k), baju.out)
+  rrPx(ctx, cx - badanW / 2 + 1, badanY + 1, badanW - 2, badanH - 2, Math.round(3 * k), baju.base)
+  px(ctx, cx - badanW / 2 + 2, badanY + 1, badanW - 4, 1, baju.light)
+
+  // Lengan menjulur ke depan (khas zombie) — ayun berlawanan kaki
+  const lenganY = badanY + Math.round(2 * k)
+  const lebarLengan = Math.max(3, Math.round(4 * k))
+  const panjangLengan = Math.round(11 * k)
+  rrPx(ctx, cx - badanW / 2 - lebarLengan + 1, lenganY + goyang, lebarLengan, panjangLengan, 2, kulit.out)
+  rrPx(ctx, cx + badanW / 2 - 1, lenganY - goyang, lebarLengan, panjangLengan, 2, kulit.out)
+  rrPx(ctx, cx - badanW / 2 - lebarLengan + 2, lenganY + 1 + goyang, lebarLengan - 2, panjangLengan - 2, 1, kulit.base)
+  rrPx(ctx, cx + badanW / 2, lenganY + 1 - goyang, lebarLengan - 2, panjangLengan - 2, 1, kulit.base)
+
+  // Kepala bulat gede
+  ovalPx(ctx, cx, kepalaCy, kepalaR + 1, kepalaR, INK)
+  ovalPx(ctx, cx, kepalaCy, kepalaR, kepalaR - 1, kulit.out)
+  ovalPx(ctx, cx, kepalaCy, kepalaR - 1, kepalaR - 2, kulit.base)
+  ovalPx(ctx, cx - Math.round(3 * k), kepalaCy - Math.round(3 * k), Math.round(3 * k), Math.round(2 * k), kulit.light)
+
+  return { cx, kepalaCy, kepalaR, badanY, badanW, badanH, kakiY, k }
 }
 
-const BOBBERS: Record<string, Bobber> = {
-  zombie_brute: drawBruteHD,
-  ghost_pocong: drawPocongHD,
-  ghost_tuyul: drawTuyulHD,
-  ghost_kunti: drawKuntiHD,
-  ghost_kuyang: drawKuyangHD,
-  ghost_drakula: drawDrakulaHD,
-  ghost_vampir: drawVampirHD,
-  ghost_buto_ijo: drawButoIjoHD,
+// Melayang — pocong, kunti, banaspati, roh kabut
+function bentukHantu(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  const apung = step % 2 === 0 ? 0 : -2
+
+  const kepalaR = Math.round(10 * k)
+  const kepalaCy = Math.round(15 * k) + apung
+  const ekorBawah = GROUND - Math.round(2 * k) + apung
+  const lebar = Math.round(11 * k)
+
+  bayangan(ctx, cx, Math.round(7 * k))
+
+  // Badan meruncing ke bawah + ujung bergelombang (bukan dipotong lurus)
+  ctx.fillStyle = kulit.out
+  for (let y = kepalaCy; y <= ekorBawah; y++) {
+    const t = (y - kepalaCy) / Math.max(1, ekorBawah - kepalaCy)
+    let w = Math.round(lebar * (1 - t * 0.35))
+    // Ujung bawah bergelombang — kesan melayang, bukan patung
+    if (t > 0.82) {
+      const gel = Math.sin((y + step * 2) * 1.1) * 2
+      w = Math.round(w * 0.75 + gel)
+    }
+    if (w > 0) ctx.fillRect(cx - w, y, w * 2, 1)
+  }
+  ctx.fillStyle = kulit.base
+  for (let y = kepalaCy; y <= ekorBawah - 2; y++) {
+    const t = (y - kepalaCy) / Math.max(1, ekorBawah - kepalaCy)
+    let w = Math.round((lebar - 1) * (1 - t * 0.35)) - 1
+    if (t > 0.82) w = Math.round(w * 0.7)
+    if (w > 0) ctx.fillRect(cx - w, y, w * 2, 1)
+  }
+
+  ovalPx(ctx, cx, kepalaCy, kepalaR + 1, kepalaR, kulit.out)
+  ovalPx(ctx, cx, kepalaCy, kepalaR, kepalaR - 1, kulit.base)
+  ovalPx(ctx, cx - Math.round(3 * k), kepalaCy - Math.round(4 * k), Math.round(3 * k), Math.round(2 * k), kulit.light)
+
+  return { cx, kepalaCy, kepalaR, badanY: kepalaCy, badanW: lebar * 2, badanH: ekorBawah - kepalaCy, kakiY: ekorBawah, k }
 }
 
+// Gumpalan — slime, jamur, lintah
+function bentukBlob(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  // Squash-stretch: gumpalan mesti kelihatan lembek
+  const gepeng = step % 2 === 0 ? 1 : -1
+  const rx = Math.round(12 * k) + gepeng
+  const ry = Math.round(10 * k) - gepeng
+  const cy = GROUND - ry
+
+  bayangan(ctx, cx, rx - 1)
+  ovalPx(ctx, cx, cy, rx + 1, ry + 1, kulit.out)
+  ovalPx(ctx, cx, cy, rx, ry, kulit.base)
+  // Kilau atas-kiri + bagian bawah lebih pekat (kesan cairan)
+  ovalPx(ctx, cx - Math.round(rx * 0.35), cy - Math.round(ry * 0.4), Math.round(rx * 0.34), Math.round(ry * 0.26), kulit.light)
+  ovalPx(ctx, cx, cy + Math.round(ry * 0.55), Math.round(rx * 0.7), Math.round(ry * 0.28), kulit.dark)
+  // Tetesan
+  px(ctx, cx + rx - 2, cy - 1, 2, 4, kulit.base)
+  px(ctx, cx - rx, cy + 1, 2, 3, kulit.base)
+
+  return { cx, kepalaCy: cy - Math.round(ry * 0.2), kepalaR: rx, badanY: cy, badanW: rx * 2, badanH: ry * 2, kakiY: GROUND, k }
+}
+
+// Binatang merayap — tikus, monyet, kalajengking, ular, laba-laba
+function bentukHewan(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  const bob = step % 2 === 0 ? 0 : -1
+
+  const badanRx = Math.round(11 * k)
+  const badanRy = Math.round(7 * k)
+  const badanCy = GROUND - Math.round(7 * k) + bob
+
+  bayangan(ctx, cx, badanRx)
+
+  // Kaki pendek (4) — gerak bergantian. Laba-laba punya kakinya sendiri
+  // (fitur 'jaring'), jadi jangan dobel.
+  if (!a.fitur?.includes('jaring')) {
+    const kakiH = Math.round(5 * k)
+    for (let i = 0; i < 4; i++) {
+      const kx = cx - badanRx + 2 + i * Math.round((badanRx * 2 - 4) / 3)
+      const naik = (i + step) % 2 === 0 ? 1 : 0
+      rrPx(ctx, kx, badanCy + badanRy - 1 - naik, 3, kakiH, 1, kulit.out)
+    }
+  }
+
+  // Badan lonjong
+  ovalPx(ctx, cx, badanCy, badanRx + 1, badanRy + 1, kulit.out)
+  ovalPx(ctx, cx, badanCy, badanRx, badanRy, kulit.base)
+  ovalPx(ctx, cx - Math.round(badanRx * 0.3), badanCy - Math.round(badanRy * 0.45), Math.round(badanRx * 0.35), Math.round(badanRy * 0.3), kulit.light)
+
+  // Kepala di depan (kanan)
+  const kepalaR = Math.round(5.5 * k)
+  const kepalaCx = cx + badanRx - Math.round(2 * k)
+  const kepalaCy = badanCy - Math.round(2 * k)
+  ovalPx(ctx, kepalaCx, kepalaCy, kepalaR + 1, kepalaR, kulit.out)
+  ovalPx(ctx, kepalaCx, kepalaCy, kepalaR, kepalaR - 1, kulit.base)
+  // Telinga kecil
+  ovalPx(ctx, kepalaCx - Math.round(2 * k), kepalaCy - kepalaR, Math.round(2 * k), Math.round(2 * k), kulit.dark)
+
+  return { cx: kepalaCx, kepalaCy, kepalaR, badanY: badanCy, badanW: badanRx * 2, badanH: badanRy * 2, kakiY: GROUND, k, pusat: cx }
+}
+
+// Bersayap — kelelawar, gagak, kuyang, leak
+function bentukTerbang(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  const kepakan = step % 2 === 0 ? 0 : 1
+
+  const badanRx = Math.round(6 * k)
+  const badanRy = Math.round(7 * k)
+  const cy = Math.round(20 * k) + (step % 2 === 0 ? 0 : -2)
+
+  bayangan(ctx, cx, Math.round(6 * k), GROUND)
+
+  // Sayap — naik-turun jelas biar kebaca terbang
+  const sayapW = Math.round(13 * k)
+  const sayapH = Math.round(8 * k)
+  const sy = cy - Math.round(2 * k) - kepakan * Math.round(4 * k)
+  for (const arah of [-1, 1]) {
+    const x0 = cx + arah * badanRx
+    ctx.fillStyle = kulit.out
+    for (let i = 0; i < sayapW; i++) {
+      const t = i / sayapW
+      const h = Math.round(sayapH * (1 - t * t))
+      if (h <= 0) continue
+      ctx.fillRect(x0 + arah * i - (arah < 0 ? 1 : 0), sy + Math.round(t * 3 * k), 1, h)
+    }
+  }
+
+  ovalPx(ctx, cx, cy, badanRx + 1, badanRy + 1, kulit.out)
+  ovalPx(ctx, cx, cy, badanRx, badanRy, kulit.base)
+  const kepalaR = Math.round(5 * k)
+  const kepalaCy = cy - badanRy - kepalaR + 2
+  ovalPx(ctx, cx, kepalaCy, kepalaR + 1, kepalaR, kulit.out)
+  ovalPx(ctx, cx, kepalaCy, kepalaR, kepalaR - 1, kulit.base)
+  // Telinga runcing
+  for (const arah of [-1, 1]) {
+    px(ctx, cx + arah * Math.round(3 * k), kepalaCy - kepalaR - 2, 2, 3, kulit.out)
+  }
+
+  return { cx, kepalaCy, kepalaR, badanY: cy - badanRy, badanW: badanRx * 2, badanH: badanRy * 2, kakiY: cy + badanRy, k }
+}
+
+// Bongsor — brute, genderuwo, golem, buto ijo, raja zombie
+function bentukRaksasa(ctx: CanvasRenderingContext2D, cx: number, a: ArtSpec, step: number) {
+  const k = a.ukuran
+  const kulit = tone(a.kulit)
+  const baju = a.baju ? tone(a.baju) : kulit
+  const berat = step % 2 === 0 ? 0 : 1
+
+  const badanW = Math.round(24 * k)
+  const badanH = Math.round(17 * k)
+  const kakiY = GROUND - Math.round(7 * k)
+  const badanY = kakiY - badanH + 1 + berat
+  const kepalaR = Math.round(8 * k)
+  const kepalaCy = badanY - kepalaR + 3
+
+  bayangan(ctx, cx, Math.round(13 * k))
+
+  // Kaki bongsor
+  const kw = Math.round(8 * k)
+  rrPx(ctx, cx - Math.round(9 * k), kakiY + berat, kw, Math.round(9 * k), 3, baju.out)
+  rrPx(ctx, cx + Math.round(9 * k) - kw, kakiY - berat, kw, Math.round(9 * k), 3, baju.out)
+
+  // Badan lebar + bahu bulat
+  rrPx(ctx, cx - badanW / 2, badanY, badanW, badanH, Math.round(7 * k), kulit.out)
+  rrPx(ctx, cx - badanW / 2 + 1, badanY + 1, badanW - 2, badanH - 2, Math.round(6 * k), kulit.base)
+  ovalPx(ctx, cx - Math.round(6 * k), badanY + Math.round(4 * k), Math.round(5 * k), Math.round(3 * k), kulit.light)
+  if (a.baju) {
+    rrPx(ctx, cx - badanW / 2 + 2, badanY + Math.round(7 * k), badanW - 4, badanH - Math.round(7 * k) - 1, 3, baju.base)
+  }
+
+  // Lengan gede menggantung
+  const lw = Math.round(7 * k)
+  const lh = Math.round(15 * k)
+  rrPx(ctx, cx - badanW / 2 - lw + 2, badanY + Math.round(2 * k) - berat, lw, lh, 3, kulit.out)
+  rrPx(ctx, cx + badanW / 2 - 2, badanY + Math.round(2 * k) + berat, lw, lh, 3, kulit.out)
+  rrPx(ctx, cx - badanW / 2 - lw + 3, badanY + Math.round(3 * k) - berat, lw - 2, lh - 2, 2, kulit.base)
+  rrPx(ctx, cx + badanW / 2 - 1, badanY + Math.round(3 * k) + berat, lw - 2, lh - 2, 2, kulit.base)
+
+  // Kepala kecil (bikin badannya kelihatan makin gede)
+  ovalPx(ctx, cx, kepalaCy, kepalaR + 1, kepalaR, kulit.out)
+  ovalPx(ctx, cx, kepalaCy, kepalaR, kepalaR - 1, kulit.base)
+
+  return { cx, kepalaCy, kepalaR, badanY, badanW, badanH, kakiY, k }
+}
+
+type Anatomi = ReturnType<typeof bentukZombi> & { pusat?: number }
+
+// ===== Fitur tempelan =====
+function gambarFitur(ctx: CanvasRenderingContext2D, a: ArtSpec, an: Anatomi, step: number) {
+  const { cx, kepalaCy, kepalaR, badanY, badanW, badanH, k } = an
+  const kulit = tone(a.kulit)
+  const f = new Set(a.fitur ?? [])
+
+  if (f.has('jubah')) {
+    const j = tone(shade(a.baju ?? '#3a1f3a', -0.1))
+    rrPx(ctx, cx - badanW / 2 - Math.round(4 * k), badanY - 2, badanW + Math.round(8 * k), badanH + Math.round(9 * k), Math.round(5 * k), j.out)
+    rrPx(ctx, cx - badanW / 2 - Math.round(3 * k), badanY - 1, badanW + Math.round(6 * k), badanH + Math.round(7 * k), Math.round(4 * k), j.base)
+  }
+  if (f.has('jaring')) {
+    // Kaki laba-laba: 4 pasang, tekuk ke ATAS dulu baru turun ke tanah.
+    // Harus keluar jauh dari badan — versi pertama cuma sepanjang jari-jari
+    // badannya sendiri, jadi kakinya ketutup badan dan cuma kelihatan
+    // gumpalan gelap.
+    const p = an.pusat ?? cx
+    const bodyRx = badanW / 2
+    for (let i = 0; i < 4; i++) {
+      const naik = (i + step) % 2 === 0 ? 2 : 0
+      const jauh = Math.round((7 + i * 4) * k)
+      const tinggiLutut = Math.round((11 - i * 1.5) * k)
+      for (const arah of [-1, 1]) {
+        const x0 = p + arah * Math.round(bodyRx * 0.6)
+        const y0 = badanY
+        const lx = p + arah * (bodyRx + jauh)
+        const ly = y0 - tinggiLutut - naik
+        garis(ctx, x0, y0, lx, ly, INK)
+        garis(ctx, lx, ly, lx + arah * Math.round(3 * k), GROUND - 2, INK)
+      }
+    }
+  }
+  if (f.has('ekor')) {
+    const p = an.pusat ?? cx
+    const e = tone(a.kulit)
+    ctx.fillStyle = e.out
+    for (let i = 0; i < Math.round(12 * k); i++) {
+      const t = i / (12 * k)
+      const ex = p - Math.round(11 * k) - i
+      const ey = badanY + Math.round(2 * k) - Math.round(Math.sin(t * 2.6 + step) * 5 * k)
+      ctx.fillRect(ex, ey, 2, 2)
+    }
+  }
+  if (f.has('sayap') && a.bentuk !== 'terbang') {
+    const w = tone(shade(a.kulit, -0.25))
+    for (const arah of [-1, 1]) {
+      ovalPx(ctx, cx + arah * Math.round(11 * k), badanY + Math.round(3 * k), Math.round(6 * k), Math.round(8 * k), w.out)
+    }
+  }
+  if (f.has('kafan')) {
+    // Ikatan tali atas & bawah + lipatan kain
+    const t = tone('#c8b98a')
+    px(ctx, cx - Math.round(9 * k), kepalaCy - Math.round(6 * k), Math.round(18 * k), Math.round(3 * k), t.base)
+    px(ctx, cx - Math.round(8 * k), badanY + Math.round(12 * k), Math.round(16 * k), Math.round(3 * k), t.base)
+    px(ctx, cx - Math.round(2 * k), kepalaCy - Math.round(8 * k), Math.round(4 * k), Math.round(3 * k), t.dark)
+  }
+  if (f.has('rambutPanjang')) {
+    const r = tone('#14121a')
+    // Tirai rambut nutup separuh muka + menjuntai panjang
+    ovalTopPx(ctx, cx, kepalaCy, kepalaR + 1, kepalaR, Math.round(kepalaR * 0.35), r.base)
+    for (let i = -3; i <= 3; i++) {
+      const hx = cx + i * Math.round(3 * k)
+      const hh = Math.round((14 + Math.abs(i) * 2) * k)
+      px(ctx, hx - 1, kepalaCy, 3, hh, r.base)
+    }
+    px(ctx, cx - Math.round(5 * k), kepalaCy - Math.round(5 * k), Math.round(4 * k), 2, shade('#14121a', 0.4))
+  }
+  if (f.has('tulang')) {
+    // Rusuk + rongga mata gelap (dipakai sebelum mata digambar)
+    const b = tone('#e8e4d6')
+    for (let i = 0; i < 3; i++) {
+      px(ctx, cx - Math.round(5 * k), badanY + Math.round((3 + i * 3) * k), Math.round(10 * k), 1, b.dark)
+    }
+    px(ctx, cx - 1, badanY + Math.round(2 * k), 2, Math.round(9 * k), b.dark)
+  }
+  if (f.has('perban')) {
+    const b = tone('#d8d0bc')
+    px(ctx, cx - Math.round(7 * k), badanY + Math.round(4 * k), Math.round(14 * k), 2, b.base)
+    px(ctx, cx - Math.round(6 * k), badanY + Math.round(8 * k), Math.round(12 * k), 2, b.base)
+    px(ctx, cx - kepalaR, kepalaCy - Math.round(2 * k), Math.round(kepalaR * 1.2), 2, b.base)
+  }
+  if (f.has('batu')) {
+    const b = tone(a.kulit)
+    for (const [dx, dy] of [[-5, 2], [3, 5], [-2, 9], [6, 1]]) {
+      px(ctx, cx + Math.round(dx * k), badanY + Math.round(dy * k), Math.round(3 * k), 1, b.dark)
+    }
+    px(ctx, cx - Math.round(3 * k), kepalaCy + Math.round(2 * k), Math.round(5 * k), 1, b.dark)
+  }
+  if (f.has('hazmat')) {
+    // Tudung kaca + tabung udara
+    ovalPx(ctx, cx, kepalaCy, kepalaR + 2, kepalaR + 1, 'rgba(180,230,255,0.30)')
+    px(ctx, cx - kepalaR - 1, kepalaCy - 2, Math.round(2 * k), Math.round(5 * k), '#c8d8e0')
+    rrPx(ctx, cx + badanW / 2 - 2, badanY + Math.round(3 * k), Math.round(4 * k), Math.round(9 * k), 2, '#9aa5b1')
+  }
+  if (f.has('topi')) {
+    // Caping petani — kerucut lebar
+    const t = tone('#c9a961')
+    ctx.fillStyle = t.out
+    const lebar = Math.round(14 * k)
+    for (let i = 0; i < Math.round(7 * k); i++) {
+      const w = Math.round(lebar * (i / (7 * k)))
+      ctx.fillRect(cx - w, kepalaCy - kepalaR - Math.round(6 * k) + i, w * 2, 1)
+    }
+    px(ctx, cx - lebar, kepalaCy - kepalaR + 1, lebar * 2, 2, t.base)
+  }
+  if (f.has('helm')) {
+    const h = tone('#9aa5b1')
+    ovalTopPx(ctx, cx, kepalaCy - 1, kepalaR + 1, kepalaR, -Math.round(kepalaR * 0.25), h.out)
+    ovalTopPx(ctx, cx, kepalaCy - 1, kepalaR, kepalaR - 1, -Math.round(kepalaR * 0.35), h.base)
+    px(ctx, cx - kepalaR, kepalaCy - Math.round(2 * k), kepalaR * 2, 2, h.dark)
+  }
+  if (f.has('tanduk')) {
+    const t = tone('#e8dcc0')
+    for (const arah of [-1, 1]) {
+      const bx = cx + arah * Math.round(kepalaR * 0.7)
+      for (let i = 0; i < Math.round(7 * k); i++) {
+        px(ctx, bx + arah * Math.round(i * 0.5), kepalaCy - kepalaR - i, 2, 2, i > 4 * k ? t.light : t.base)
+      }
+    }
+  }
+  if (f.has('mahkota')) {
+    // Duduk NEMPEL di batok — versi sebelumnya digeser 4px ke atas dan
+    // kelihatan ngambang di atas kepala, kayak benda terpisah.
+    const m = tone('#ffd93d')
+    const w = Math.round(kepalaR * 1.8)
+    const my = kepalaCy - kepalaR + Math.round(1 * k)
+    for (let i = 0; i < 3; i++) {
+      px(ctx, cx - w / 2 + i * Math.round(w / 2.6), my - Math.round(4 * k), Math.round(3 * k), Math.round(5 * k), m.base)
+    }
+    px(ctx, cx - w / 2, my - 1, w, Math.round(3 * k), m.out)
+    px(ctx, cx - w / 2, my - 1, w, Math.round(2 * k), m.base)
+    px(ctx, cx - 1, my - Math.round(5 * k), 2, 2, '#ff5a5a')
+  }
+  if (f.has('api')) {
+    // Kobaran di atas kepala — bentuknya beda tiap frame biar hidup
+    const warna = ['#ffe066', '#ff9a2a', '#ff5a1a']
+    for (let i = 0; i < 3; i++) {
+      const tinggi = Math.round((5 + i * 2 + ((step + i) % 2) * 2) * k)
+      const lebar = Math.round((7 - i * 2) * k)
+      ovalPx(ctx, cx + (i - 1) * Math.round(3 * k), kepalaCy - kepalaR - tinggi / 2, lebar, tinggi, warna[i])
+    }
+  }
+  if (f.has('kabut')) {
+    for (let i = 0; i < 4; i++) {
+      const t = (i + step) % 4
+      ovalPx(ctx, cx + (i - 2) * Math.round(6 * k), badanY + Math.round((4 + t * 3) * k), Math.round(5 * k), Math.round(2 * k), 'rgba(220,235,255,0.28)')
+    }
+  }
+  if (f.has('jamur')) {
+    const j = tone('#c8434f')
+    const lebar = Math.round(13 * k)
+    ovalTopPx(ctx, cx, kepalaCy - Math.round(2 * k), lebar, Math.round(9 * k), 0, j.out)
+    ovalTopPx(ctx, cx, kepalaCy - Math.round(2 * k), lebar - 1, Math.round(8 * k), -1, j.base)
+    for (const [dx, dy] of [[-6, -5], [2, -7], [7, -3]]) {
+      ovalPx(ctx, cx + Math.round(dx * k), kepalaCy - Math.round(2 * k) + Math.round(dy * k), Math.round(2 * k), Math.round(1.5 * k), '#f4e8d0')
+    }
+  }
+  if (f.has('jeroan')) {
+    // Kuyang/leak: usus menjuntai di bawah kepala
+    const u = tone('#b0424f')
+    for (let i = 0; i < 5; i++) {
+      const ux = cx + (i - 2) * Math.round(3 * k)
+      const uh = Math.round((7 + ((i + step) % 3) * 4) * k)
+      px(ctx, ux, an.kakiY - 2, 2, uh, i % 2 === 0 ? u.base : u.dark)
+      px(ctx, ux - 1, an.kakiY - 2 + uh, 3, 2, u.dark)
+    }
+  }
+  if (f.has('busur')) {
+    const b = tone('#8a6a3a')
+    const bx = cx + Math.round(9 * k)
+    ctx.fillStyle = b.base
+    for (let i = -Math.round(8 * k); i <= Math.round(8 * k); i++) {
+      const w = Math.round(Math.cos((i / (8 * k)) * 1.4) * 3 * k)
+      ctx.fillRect(bx + w, badanY + Math.round(6 * k) + i, 2, 1)
+    }
+    px(ctx, bx, badanY + Math.round(6 * k) - Math.round(8 * k), 1, Math.round(16 * k), '#e8e4d6')
+  }
+  if (f.has('gada')) {
+    const g = tone('#6a5136')
+    const gx = cx + Math.round(13 * k)
+    px(ctx, gx, badanY, Math.round(3 * k), Math.round(16 * k), g.out)
+    px(ctx, gx, badanY + Math.round(1 * k), Math.round(2 * k), Math.round(14 * k), g.base)
+    ovalPx(ctx, gx + 1, badanY - Math.round(2 * k), Math.round(5 * k), Math.round(5 * k), g.out)
+    ovalPx(ctx, gx + 1, badanY - Math.round(2 * k), Math.round(4 * k), Math.round(4 * k), g.base)
+  }
+
+  // ---- Mata (selalu terakhir biar ga ketutup fitur) ----
+  const mataY = kepalaCy + Math.round(1 * k)
+  const jarak = Math.round(kepalaR * 0.45)
+  const rMata = Math.max(1, Math.round(2 * k))
+  if (f.has('tulang')) {
+    // Tengkorak: rongga gelap dulu, baru titik menyala di dalamnya
+    for (const dx of [-jarak, jarak]) ovalPx(ctx, cx + dx, mataY, rMata + 2, rMata + 2, '#2a2620')
+  }
+  mataNyala(ctx, cx, mataY, a.mata, jarak, rMata)
+
+  if (f.has('taring')) {
+    const my = mataY + Math.round(4 * k)
+    px(ctx, cx - Math.round(3 * k), my, Math.round(2 * k), Math.round(3 * k), '#ffffff')
+    px(ctx, cx + Math.round(2 * k), my, Math.round(2 * k), Math.round(3 * k), '#ffffff')
+    px(ctx, cx - Math.round(4 * k), my - 1, Math.round(8 * k), 1, shade(a.kulit, -0.55))
+  } else if (a.bentuk === 'zombi' || a.bentuk === 'raksasa') {
+    // Mulut menganga
+    px(ctx, cx - Math.round(3 * k), mataY + Math.round(4 * k), Math.round(6 * k), Math.round(2 * k), shade(a.kulit, -0.55))
+  }
+  void kulit
+}
+
+function garis(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, warna: string) {
+  ctx.fillStyle = warna
+  const dx = Math.abs(x1 - x0)
+  const dy = Math.abs(y1 - y0)
+  const sx = x0 < x1 ? 1 : -1
+  const sy = y0 < y1 ? 1 : -1
+  let err = dx - dy
+  let x = x0
+  let y = y0
+  for (let i = 0; i < 200; i++) {
+    ctx.fillRect(x, y, 2, 2)
+    if (x === x1 && y === y1) break
+    const e2 = 2 * err
+    if (e2 > -dy) {
+      err -= dy
+      x += sx
+    }
+    if (e2 < dx) {
+      err += dx
+      y += sy
+    }
+  }
+}
+
+const BENTUK = {
+  zombi: bentukZombi,
+  hantu: bentukHantu,
+  blob: bentukBlob,
+  hewan: bentukHewan,
+  terbang: bentukTerbang,
+  raksasa: bentukRaksasa,
+}
+
+export function drawEnemy(ctx: CanvasRenderingContext2D, a: ArtSpec, step: number) {
+  const an = BENTUK[a.bentuk](ctx, EFRAME / 2, a, step) as Anatomi
+  gambarFitur(ctx, a, an, step)
+}
+
+// ===== Generate atlas =====
 export function generateEnemyAtlases(scene: Phaser.Scene) {
   if (scene.textures.exists('zombie')) return
 
-  for (const [key, fn] of Object.entries(WALKERS)) {
-    const canvas = scene.textures.createCanvas(key, EFRAME * 4, EFRAME)
-    if (!canvas) continue
+  const bikin = (spec: EnemySpec) => {
+    const boss = spec.tier === 'boss'
+    const F = boss ? BOSS_FRAME : EFRAME
+    const zoom = F / EFRAME // 1 atau 2 — integer, jadi tetap tajam
+    const canvas = scene.textures.createCanvas(spec.key, F * 4, F)
+    if (!canvas) return
     const ctx = canvas.getContext()
     ctx.imageSmoothingEnabled = false
-    for (let f = 0; f < 4; f++) fn(ctx, f * EFRAME, f)
+    for (let f = 0; f < 4; f++) {
+      ctx.save()
+      ctx.translate(f * F, 0)
+      ctx.scale(zoom, zoom)
+      drawEnemy(ctx, spec.art, f)
+      ctx.restore()
+    }
     canvas.refresh()
-    scene.textures.addSpriteSheet(key, canvas, { frameWidth: EFRAME, frameHeight: EFRAME })
+    scene.textures.addSpriteSheet(spec.key, canvas, { frameWidth: F, frameHeight: F })
   }
 
-  for (const [key, fn] of Object.entries(BOBBERS)) {
-    const canvas = scene.textures.createCanvas(key, EFRAME * 4, EFRAME)
-    if (!canvas) continue
-    const ctx = canvas.getContext()
-    ctx.imageSmoothingEnabled = false
-    for (let f = 0; f < 4; f++) fn(ctx, f * EFRAME, f % 2 === 1)
-    canvas.refresh()
-    scene.textures.addSpriteSheet(key, canvas, { frameWidth: EFRAME, frameHeight: EFRAME })
-  }
-
-  // Boss 96x96
-  const BOSS = 96
-  const bc = scene.textures.createCanvas('zombie_boss', BOSS, BOSS)
-  if (bc) {
-    const ctx = bc.getContext()
-    ctx.imageSmoothingEnabled = false
-    drawBossHD(ctx)
-    bc.refresh()
-    scene.textures.addSpriteSheet('zombie_boss', bc, { frameWidth: BOSS, frameHeight: BOSS })
-  }
+  for (const spec of ENEMIES) bikin(spec)
 }
 
 export { shade }

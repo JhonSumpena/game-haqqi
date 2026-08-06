@@ -16,7 +16,7 @@ export class WinScene extends Phaser.Scene {
     bg.fillRect(0, 0, width, height)
 
     this.add
-      .text(width / 2, height * 0.25, '🎉 SELAMAT! 🎉', {
+      .text(width / 2, height * 0.25, 'SELAMAT!', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.17, 0.08)}px`,
         color: '#ffd93d',
@@ -36,7 +36,7 @@ export class WinScene extends Phaser.Scene {
       .setOrigin(0.5)
 
     this.add
-      .text(width / 2, height * 0.58, 'Kalian PEMBERANI! 💪', {
+      .text(width / 2, height * 0.58, 'Kalian PEMBERANI!', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.085, 0.042)}px`,
         color: '#2ecc71',
@@ -44,7 +44,7 @@ export class WinScene extends Phaser.Scene {
       .setOrigin(0.5)
 
     const playBtn = this.add
-      .text(width / 2, height * 0.72, '🔄 MAIN LAGI', {
+      .text(width / 2, height * 0.72, 'MAIN LAGI', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.075, 0.038)}px`,
         color: '#1a1a2e',
