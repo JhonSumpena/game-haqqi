@@ -56,3 +56,86 @@ export function tone(hex: string): Tone {
 
 // Outline netral buat bagian yang ga punya material jelas
 export const INK = '#141019'
+
+// ===== Bentuk bulat, tetap pixel-perfect =====
+// fillRect lurus doang bikin siluet kotak & kaku. Tiga helper ini menggambar
+// bentuk bulat baris per baris (bukan arc bawaan canvas) — hasilnya tetap
+// tajam per pixel, ga blur, tapi lekuknya kebaca bulat.
+// Dipakai bareng hero (art/hero_hd.ts) & musuh (art/enemies.ts).
+
+export function pxRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  ctx.fillRect(x, y, w, h)
+}
+
+// Elips isi penuh, berpusat di (cx, cy)
+export function ovalPx(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  for (let y = -ry; y <= ry; y++) {
+    const t = 1 - (y * y) / (ry * ry)
+    if (t <= 0) continue
+    const w = Math.round(rx * Math.sqrt(t))
+    if (w <= 0) continue
+    ctx.fillRect(Math.round(cx - w), Math.round(cy + y), w * 2, 1)
+  }
+}
+
+// Potongan elips: cuma baris dari -ry sampai sampaiY. Buat rambut/batok/kubah.
+export function ovalTopPx(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  sampaiY: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  for (let y = -ry; y <= sampaiY; y++) {
+    const t = 1 - (y * y) / (ry * ry)
+    if (t <= 0) continue
+    const w = Math.round(rx * Math.sqrt(t))
+    if (w <= 0) continue
+    ctx.fillRect(Math.round(cx - w), Math.round(cy + y), w * 2, 1)
+  }
+}
+
+// Kotak sudut tumpul — badan, lengan, kaki
+export function rrPx(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  const rad = Math.min(r, Math.floor(w / 2), Math.floor(h / 2))
+  for (let i = 0; i < h; i++) {
+    let inset = 0
+    if (i < rad) {
+      const d = rad - i - 0.5
+      inset = rad - Math.round(Math.sqrt(Math.max(0, rad * rad - d * d)))
+    } else if (i >= h - rad) {
+      const d = i - (h - rad) + 0.5
+      inset = rad - Math.round(Math.sqrt(Math.max(0, rad * rad - d * d)))
+    }
+    const ww = w - inset * 2
+    if (ww > 0) ctx.fillRect(x + inset, y + i, ww, 1)
+  }
+}

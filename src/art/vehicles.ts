@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { tone, shade } from './palette'
+import { tone, shade, rrPx, ovalPx, ovalTopPx } from './palette'
 
 // ===== Kendaraan HD — tampak samping =====
 // Dulu mobil cuma 28x16 di-scale 2.7x (kotak berkaca). Sekarang semua tinggi 32px
@@ -53,26 +53,21 @@ function drawCar(ctx: CanvasRenderingContext2D, body: string) {
   const b = tone(body)
   groundShadow(ctx, 2, 60, 29)
   // Spakbor / rangka bawah
-  px(ctx, 4, 20, 56, 6, shade(body, -0.55))
-  // Badan bawah
-  px(ctx, 3, 13, 58, 9, b.out)
-  px(ctx, 4, 14, 56, 7, b.base)
-  px(ctx, 4, 14, 56, 2, b.light)
-  px(ctx, 4, 19, 56, 2, b.dark)
-  // Kap depan & bagasi lebih rendah dari kabin
-  px(ctx, 4, 12, 14, 3, b.out)
-  px(ctx, 5, 13, 12, 2, b.base)
-  px(ctx, 46, 12, 14, 3, b.out)
-  px(ctx, 47, 13, 12, 2, b.base)
-  // Kabin
-  px(ctx, 17, 4, 30, 10, b.out)
-  px(ctx, 18, 5, 28, 8, b.base)
-  px(ctx, 18, 5, 28, 2, b.light)
-  // Kaca depan + belakang (miring)
-  px(ctx, 19, 6, 11, 7, '#9fc6dd')
-  px(ctx, 34, 6, 11, 7, '#9fc6dd')
-  px(ctx, 20, 7, 4, 3, 'rgba(255,255,255,0.55)')
-  px(ctx, 35, 7, 4, 3, 'rgba(255,255,255,0.4)')
+  rrPx(ctx, 4, 20, 56, 6, 2, shade(body, -0.55))
+  // Badan bawah — sudut ditumpulin, jadi kebaca mobil mainan bukan balok
+  rrPx(ctx, 3, 12, 58, 10, 5, b.out)
+  rrPx(ctx, 4, 13, 56, 8, 4, b.base)
+  rrPx(ctx, 6, 13, 52, 2, 1, b.light)
+  rrPx(ctx, 5, 19, 54, 2, 1, b.dark)
+  // Kabin — kubah, bukan kotak
+  ovalTopPx(ctx, 32, 14, 15, 11, 0, b.out)
+  ovalTopPx(ctx, 32, 14, 14, 10, -1, b.base)
+  ovalTopPx(ctx, 27, 12, 8, 6, -3, b.light)
+  // Kaca depan + belakang — ikut melengkung sama kubahnya
+  rrPx(ctx, 20, 6, 10, 7, 3, '#9fc6dd')
+  rrPx(ctx, 34, 6, 10, 7, 3, '#9fc6dd')
+  px(ctx, 21, 7, 4, 2, 'rgba(255,255,255,0.55)')
+  px(ctx, 35, 7, 4, 2, 'rgba(255,255,255,0.4)')
   // Pilar tengah
   px(ctx, 30, 5, 4, 8, b.dark)
   // Garis pintu + gagang
@@ -80,35 +75,35 @@ function drawCar(ctx: CanvasRenderingContext2D, body: string) {
   px(ctx, 27, 16, 5, 2, shade(body, 0.4))
   px(ctx, 36, 16, 5, 2, shade(body, 0.4))
   // Lampu depan menyala + pantulan ke aspal
-  px(ctx, 60, 15, 3, 4, '#fff6c0')
-  px(ctx, 63, 16, 1, 2, 'rgba(255,246,192,0.5)')
+  ovalPx(ctx, 59, 16, 3, 3, '#fff6c0')
+  px(ctx, 62, 16, 2, 2, 'rgba(255,246,192,0.5)')
   // Lampu belakang
-  px(ctx, 1, 15, 3, 4, '#ff3a3a')
-  px(ctx, 0, 16, 1, 2, 'rgba(255,58,58,0.5)')
+  ovalPx(ctx, 3, 16, 2, 3, '#ff3a3a')
+  px(ctx, 0, 16, 2, 2, 'rgba(255,58,58,0.5)')
   // Spion
-  px(ctx, 16, 8, 3, 3, b.dark)
-  // Roda
-  wheel(ctx, 15, 24, 6)
-  wheel(ctx, 49, 24, 6)
+  ovalPx(ctx, 17, 9, 2, 2, b.dark)
+  // Roda gede — proporsi mainan
+  wheel(ctx, 15, 24, 7)
+  wheel(ctx, 49, 24, 7)
 }
 
 // ---- Angkot: bak kotak, garis biru khas, jendela banyak ----
 function drawAngkot(ctx: CanvasRenderingContext2D) {
   const b = tone('#4a7ec4')
   groundShadow(ctx, 2, 60, 29)
-  px(ctx, 4, 20, 56, 6, '#232a33')
-  // Badan tinggi & kotak
-  px(ctx, 5, 5, 54, 17, b.out)
-  px(ctx, 6, 6, 52, 15, b.base)
-  px(ctx, 6, 6, 52, 2, b.light)
-  px(ctx, 6, 19, 52, 2, b.dark)
+  rrPx(ctx, 4, 20, 56, 6, 2, '#232a33')
+  // Badan tinggi, sudut ditumpulin
+  rrPx(ctx, 5, 4, 54, 18, 6, b.out)
+  rrPx(ctx, 6, 5, 52, 16, 5, b.base)
+  rrPx(ctx, 9, 5, 46, 2, 1, b.light)
+  rrPx(ctx, 7, 19, 50, 2, 1, b.dark)
   // Garis strip putih memanjang
   px(ctx, 6, 15, 52, 3, '#f0f4f8')
   // Deretan jendela penumpang
-  for (let i = 0; i < 4; i++) px(ctx, 12 + i * 11, 8, 8, 6, '#9fc6dd')
+  for (let i = 0; i < 4; i++) rrPx(ctx, 12 + i * 11, 8, 8, 6, 2, '#9fc6dd')
   for (let i = 0; i < 4; i++) px(ctx, 13 + i * 11, 9, 3, 2, 'rgba(255,255,255,0.5)')
   // Kaca depan
-  px(ctx, 50, 8, 8, 6, '#b0d4e8')
+  rrPx(ctx, 49, 8, 9, 6, 2, '#b0d4e8')
   // Pintu geser terbuka
   px(ctx, 30, 14, 1, 8, b.dark)
   px(ctx, 41, 14, 1, 8, b.dark)
@@ -116,9 +111,9 @@ function drawAngkot(ctx: CanvasRenderingContext2D) {
   px(ctx, 59, 15, 3, 4, '#fff6c0')
   px(ctx, 2, 15, 3, 4, '#ff3a3a')
   // Trayek di atap
-  px(ctx, 20, 3, 22, 3, '#2a3340')
-  wheel(ctx, 16, 24, 6)
-  wheel(ctx, 48, 24, 6)
+  rrPx(ctx, 20, 2, 22, 3, 1, '#2a3340')
+  wheel(ctx, 16, 24, 7)
+  wheel(ctx, 48, 24, 7)
 }
 
 // ---- Motor bebek ----
@@ -129,52 +124,52 @@ function drawMotor(ctx: CanvasRenderingContext2D) {
   px(ctx, 14, 15, 20, 4, '#2c2c33')
   px(ctx, 20, 12, 5, 8, b.out)
   px(ctx, 21, 13, 3, 6, b.base)
-  // Tangki + bodi
-  px(ctx, 16, 11, 12, 6, b.out)
-  px(ctx, 17, 12, 10, 4, b.base)
-  px(ctx, 17, 12, 10, 1, b.light)
+  // Tangki + bodi membulat
+  rrPx(ctx, 16, 11, 12, 6, 3, b.out)
+  rrPx(ctx, 17, 12, 10, 4, 2, b.base)
+  px(ctx, 18, 12, 8, 1, b.light)
   // Jok
-  px(ctx, 12, 12, 10, 4, '#1e1e24')
-  px(ctx, 12, 12, 10, 1, '#3a3a44')
+  rrPx(ctx, 12, 12, 10, 4, 2, '#1e1e24')
+  px(ctx, 13, 12, 8, 1, '#3a3a44')
   // Buritan
-  px(ctx, 8, 13, 6, 3, b.out)
+  rrPx(ctx, 8, 13, 6, 3, 1, b.out)
   // Setang + stang
   px(ctx, 30, 5, 3, 9, '#3a3a44')
   px(ctx, 27, 4, 10, 2, '#4a4a55')
   px(ctx, 27, 3, 2, 4, '#4a4a55')
   // Spion
   px(ctx, 36, 1, 2, 4, '#4a4a55')
-  // Lampu depan
-  px(ctx, 33, 9, 5, 4, '#fff6c0')
+  // Lampu depan bulat
+  ovalPx(ctx, 35, 11, 3, 3, '#fff6c0')
   px(ctx, 38, 10, 1, 2, 'rgba(255,246,192,0.5)')
   // Knalpot
   px(ctx, 8, 19, 12, 3, '#9aa0a8')
   px(ctx, 8, 19, 12, 1, '#c8ced6')
   // Spakbor
   px(ctx, 30, 16, 8, 2, b.dark)
-  wheel(ctx, 11, 23, 6)
-  wheel(ctx, 34, 23, 6)
+  wheel(ctx, 11, 23, 7)
+  wheel(ctx, 34, 23, 7)
 }
 
 // ---- Bajaj: roda tiga, atap terpal oranye ----
 function drawBajaj(ctx: CanvasRenderingContext2D) {
   const b = tone('#e8871e')
   groundShadow(ctx, 3, 42, 29)
-  // Kabin
-  px(ctx, 8, 8, 26, 14, b.out)
-  px(ctx, 9, 9, 24, 12, b.base)
-  px(ctx, 9, 9, 24, 2, b.light)
-  px(ctx, 9, 19, 24, 2, b.dark)
-  // Atap terpal melengkung
-  px(ctx, 7, 5, 28, 4, shade('#e8871e', -0.35))
-  px(ctx, 9, 4, 24, 2, b.dark)
+  // Kabin bulat
+  rrPx(ctx, 8, 8, 26, 14, 5, b.out)
+  rrPx(ctx, 9, 9, 24, 12, 4, b.base)
+  rrPx(ctx, 12, 9, 18, 2, 1, b.light)
+  rrPx(ctx, 10, 19, 22, 2, 1, b.dark)
+  // Atap terpal beneran melengkung
+  ovalTopPx(ctx, 21, 10, 15, 7, -2, shade('#e8871e', -0.35))
+  ovalTopPx(ctx, 21, 10, 13, 6, -3, b.dark)
   // Bukaan samping penumpang
-  px(ctx, 12, 11, 16, 7, '#2a2028')
-  px(ctx, 13, 12, 6, 4, '#4a3a44')
-  // Moncong depan + kaca
-  px(ctx, 33, 10, 8, 9, b.out)
-  px(ctx, 34, 11, 6, 4, '#9fc6dd')
-  px(ctx, 34, 16, 6, 3, b.base)
+  rrPx(ctx, 12, 11, 16, 7, 3, '#2a2028')
+  rrPx(ctx, 13, 12, 6, 4, 2, '#4a3a44')
+  // Moncong depan membulat + kaca
+  rrPx(ctx, 33, 10, 8, 9, 3, b.out)
+  rrPx(ctx, 34, 11, 6, 4, 2, '#9fc6dd')
+  rrPx(ctx, 34, 16, 6, 3, 1, b.base)
   // Lampu
   px(ctx, 40, 13, 3, 4, '#fff6c0')
   // Setang
@@ -196,15 +191,15 @@ function drawBike(ctx: CanvasRenderingContext2D) {
   px(ctx, 15, 20, 12, 2, f.base)
   px(ctx, 12, 12, 16, 1, f.light)
   // Sadel
-  px(ctx, 10, 9, 8, 3, '#241c18')
-  px(ctx, 10, 9, 8, 1, '#4a3a30')
+  rrPx(ctx, 10, 9, 8, 3, 1, '#241c18')
+  px(ctx, 11, 9, 6, 1, '#4a3a30')
   // Setang
   px(ctx, 27, 5, 2, 8, '#8a9099')
   px(ctx, 24, 4, 8, 2, '#8a9099')
   px(ctx, 24, 3, 2, 3, '#8a9099')
   // Keranjang depan
-  px(ctx, 30, 8, 7, 6, '#a8782a')
-  px(ctx, 31, 9, 5, 4, '#c99a44')
+  rrPx(ctx, 30, 8, 7, 6, 2, '#a8782a')
+  rrPx(ctx, 31, 9, 5, 4, 1, '#c99a44')
   for (let i = 0; i < 3; i++) px(ctx, 31 + i * 2, 9, 1, 4, '#8a5f1e')
   // Pedal + gir
   ctx.fillStyle = '#6b7280'

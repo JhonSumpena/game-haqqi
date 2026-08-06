@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { tone } from './palette'
+import { tone, rrPx, ovalPx, ovalTopPx } from './palette'
 
 // ===== Jajanan jalanan Jakarta, HD 32x32 (dulu 16x16 bulet-bulet doang) =====
 // Tiap makanan sekarang punya bentuk wadah sendiri (piring, mangkok, gelas,
@@ -56,8 +56,8 @@ const FOOD_ART: Record<string, (ctx: CanvasRenderingContext2D) => void> = {
   // Cimol — bola-bola goreng di kantong kertas
   cimol: (ctx) => {
     const bag = tone('#e8dcc0')
-    px(ctx, 8, 14, 16, 15, bag.out)
-    px(ctx, 9, 15, 14, 13, bag.base)
+    rrPx(ctx, 8, 14, 16, 15, 3, bag.out)
+    rrPx(ctx, 9, 15, 14, 13, 2, bag.base)
     px(ctx, 10, 16, 4, 11, bag.light)
     // Garis kantong
     px(ctx, 15, 16, 1, 12, bag.dark)
@@ -278,29 +278,30 @@ export function generateChestTextureHD(scene: Phaser.Scene) {
   ctx.beginPath()
   ctx.ellipse(16, 28, 12, 3, 0, 0, Math.PI * 2)
   ctx.fill()
-  // Badan peti
-  px(ctx, 3, 15, 26, 13, w.out)
-  px(ctx, 5, 16, 22, 11, w.base)
-  px(ctx, 5, 16, 22, 2, w.light)
-  px(ctx, 5, 25, 22, 2, w.dark)
+  // Badan peti — sudut ditumpulin
+  rrPx(ctx, 3, 15, 26, 13, 3, w.out)
+  rrPx(ctx, 4, 16, 24, 11, 2, w.base)
+  rrPx(ctx, 6, 16, 20, 2, 1, w.light)
+  rrPx(ctx, 5, 25, 22, 2, 1, w.dark)
   // Papan vertikal
   for (const x of [10, 16, 22]) px(ctx, x, 17, 1, 9, w.dark)
-  // Tutup melengkung
-  px(ctx, 3, 7, 26, 9, w.out)
-  px(ctx, 5, 8, 22, 7, w.base)
-  px(ctx, 5, 8, 22, 2, w.light)
-  px(ctx, 2, 12, 28, 3, iron.out)
-  px(ctx, 3, 13, 26, 1, iron.base)
+  // Tutup: kubah beneran, bukan balok kedua
+  ovalTopPx(ctx, 16, 16, 13, 10, 0, w.out)
+  ovalTopPx(ctx, 16, 16, 12, 9, -1, w.base)
+  ovalTopPx(ctx, 12, 14, 6, 5, -3, w.light)
+  rrPx(ctx, 2, 12, 28, 3, 1, iron.out)
+  px(ctx, 4, 13, 24, 1, iron.base)
   // Sabuk besi kiri-kanan
   px(ctx, 7, 8, 3, 19, iron.out)
   px(ctx, 8, 9, 1, 17, iron.base)
   px(ctx, 22, 8, 3, 19, iron.out)
   px(ctx, 23, 9, 1, 17, iron.base)
-  // Gembok emas
-  px(ctx, 13, 16, 6, 7, gold.out)
-  px(ctx, 14, 17, 4, 5, gold.base)
-  px(ctx, 14, 17, 2, 2, gold.light)
-  px(ctx, 15, 19, 2, 3, '#5a3a12')
+  // Gembok emas bulat
+  rrPx(ctx, 13, 15, 6, 8, 2, gold.out)
+  rrPx(ctx, 14, 16, 4, 6, 2, gold.base)
+  px(ctx, 14, 16, 2, 2, gold.light)
+  ovalPx(ctx, 16, 19, 2, 2, '#5a3a12')
+  px(ctx, 15, 20, 2, 3, '#5a3a12')
   // Engsel
   px(ctx, 4, 10, 2, 2, iron.light)
   px(ctx, 26, 10, 2, 2, iron.light)
@@ -319,12 +320,15 @@ export function generateCoinTextureHD(scene: Phaser.Scene) {
   ellipse(ctx, 10, 10, 7.5, 7.5, g.base)
   ellipse(ctx, 10, 10, 5.5, 5.5, g.light)
   ellipse(ctx, 10, 10, 4.5, 4.5, g.base)
-  // Simbol Rp
+  // Simbol Rp digambar per-pixel. Dulu pakai ctx.fillText — hasilnya
+  // anti-alias/blur dan satu-satunya bagian sprite yang ga kelihatan pixel art.
   ctx.fillStyle = g.out
-  ctx.font = 'bold 9px monospace'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText('R', 10, 11)
+  ctx.fillRect(7, 6, 2, 9)   // batang R
+  ctx.fillRect(9, 6, 3, 2)   // atas
+  ctx.fillRect(11, 7, 2, 3)  // sisi kanan
+  ctx.fillRect(9, 10, 3, 2)  // tengah
+  ctx.fillRect(11, 12, 2, 3) // kaki R
+  ctx.fillRect(6, 12, 5, 2)  // coretan Rp
   // Kilau
   px(ctx, 5, 4, 3, 2, '#fff6c8')
   px(ctx, 4, 6, 2, 2, '#fff6c8')

@@ -32,6 +32,77 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(x, y, w, h)
 }
 
+// ===== Bentuk bulat, tetap pixel-perfect =====
+// Semua badan dulu digambar pakai fillRect lurus, makanya siluetnya kotak dan
+// kaku. Dua helper ini bikin bentuk bulat dengan cara menggambar baris per
+// baris (bukan arc bawaan canvas) — hasilnya tetap tajam per pixel, ga
+// blur/anti-alias, tapi lekuknya kebaca sebagai bulat.
+
+// Elips isi penuh, berpusat di (cx, cy)
+function ovalPx(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  for (let y = -ry; y <= ry; y++) {
+    const t = 1 - (y * y) / (ry * ry)
+    if (t <= 0) continue
+    const w = Math.round(rx * Math.sqrt(t))
+    if (w <= 0) continue
+    ctx.fillRect(Math.round(cx - w), Math.round(cy + y), w * 2, 1)
+  }
+}
+
+// Setengah elips atas — dipakai buat rambut/helm yang nutup batok kepala
+function ovalTopPx(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  sampaiY: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  for (let y = -ry; y <= sampaiY; y++) {
+    const t = 1 - (y * y) / (ry * ry)
+    if (t <= 0) continue
+    const w = Math.round(rx * Math.sqrt(t))
+    if (w <= 0) continue
+    ctx.fillRect(Math.round(cx - w), Math.round(cy + y), w * 2, 1)
+  }
+}
+
+// Kotak sudut tumpul — badan, lengan, kaki
+function rrPx(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  color: string
+) {
+  ctx.fillStyle = color
+  const rad = Math.min(r, Math.floor(w / 2), Math.floor(h / 2))
+  for (let i = 0; i < h; i++) {
+    let inset = 0
+    if (i < rad) {
+      const d = rad - i - 0.5
+      inset = rad - Math.round(Math.sqrt(Math.max(0, rad * rad - d * d)))
+    } else if (i >= h - rad) {
+      const d = i - (h - rad) + 0.5
+      inset = rad - Math.round(Math.sqrt(Math.max(0, rad * rad - d * d)))
+    }
+    const ww = w - inset * 2
+    if (ww > 0) ctx.fillRect(x + inset, y + i, ww, 1)
+  }
+}
+
 // Warna lengan per armor. Rompi taktis emang ga berlengan, jadi tetep pakai
 // warna baju — tapi jaket & zirah harus nutup lengan juga, kalau ga badannya
 // keliatan nyambung sama lengan kain (aneh).
@@ -194,11 +265,12 @@ function drawTorso(
   emblem?: string
 ) {
   const t = tone(shirt)
-  // Baju dasar (selalu digambar — jadi lengan & pinggir tetap kelihatan)
-  px(ctx, x, y, w, h, t.out)
-  px(ctx, x + 1, y + 1, w - 2, h - 2, t.base)
-  px(ctx, x + 1, y + 1, w - 2, 1, t.light)
-  px(ctx, x + 1, y + h - 3, w - 2, 2, t.dark)
+  // Baju dasar (selalu digambar — jadi lengan & pinggir tetap kelihatan).
+  // Sudutnya ditumpulin: bahu kotak itu yang paling bikin siluetnya kaku.
+  rrPx(ctx, x, y, w, h, 4, t.out)
+  rrPx(ctx, x + 1, y + 1, w - 2, h - 2, 3, t.base)
+  px(ctx, x + 3, y + 1, w - 6, 1, t.light)
+  px(ctx, x + 2, y + h - 3, w - 4, 2, t.dark)
   // Lipatan kain
   px(ctx, x + 3, y + 4, 1, h - 8, t.dark)
   px(ctx, x + w - 4, y + 4, 1, h - 8, t.dark)
@@ -237,7 +309,19 @@ export function drawArmorIconTorso(ctx: CanvasRenderingContext2D, ox: number, ar
   px(ctx, ox + 36, 18, 2, 8, sk.base)
 }
 
-// ===== Hero lengkap =====
+// ===== Hero lengkap — proporsi chibi =====
+// Dulu proporsinya semi-realistis (kepala 14px, badan 16px) dan semuanya
+// digambar pakai fillRect lurus — itu yang kebaca "kotak & kaku".
+//
+// Sekarang chibi: batok bulat gede (~2,5 kepala tinggi total), badan mungil,
+// tangan/kaki buntek berujung tumpul, mata besar. Siluetnya dibentuk pakai
+// ovalPx/rrPx jadi lekuknya bulat tapi tetap tajam per pixel (bukan blur).
+//
+// Tata letak (frame 48px):
+//   kepala  cy=14, r 11x10   -> y 4..24
+//   leher   y 21..25 (di belakang badan)
+//   badan   y 24..36
+//   kaki    y 34..41, sepatu sampai 45
 function drawHeroHD(
   ctx: CanvasRenderingContext2D,
   ox: number,
@@ -247,173 +331,232 @@ function drawHeroHD(
   cos: Cosmetic | null,
   armorId: string
 ) {
-  const skin = tone(cos?.mask ? c.skin : c.skin)
+  const skin = tone(c.skin)
   const hair = tone(c.hair)
+  // Kilau rambut sengaja diangkat lebih jauh dari tone().light: rambut Shaka
+  // itu #1c1c1c, highlight standar masih kelihatan hitam juga.
+  const kilauRambut = shade(c.hair, 0.42)
   const pants = tone(cos?.pants ?? c.pants)
   const shoes = tone(c.shoes)
   const shirt = cos?.shirt ?? c.shirt
   const back = dir === 'up'
   const side = dir === 'left' || dir === 'right'
+  const hadapKiri = dir === 'left'
 
   const idle = step < 0
   const s0 = idle ? 0 : step
-  // Bob badan: fase stance turun, fase passing naik
-  const bodyY = idle ? 1 : s0 % 2 === 1 ? -1 : 0
-  const liftL = idle ? 0 : s0 === 0 ? 4 : s0 === 2 ? 0 : 2
-  const liftR = idle ? 0 : s0 === 2 ? 4 : s0 === 0 ? 0 : 2
-  const offL = idle ? 0 : s0 === 0 ? -2 : s0 === 2 ? 2 : 0
-  const offR = idle ? 0 : s0 === 2 ? -2 : s0 === 0 ? 2 : 0
 
-  // Bayangan lonjong di tanah
-  ctx.fillStyle = 'rgba(0,0,0,0.28)'
+  // ---- Gerak: bob + squash/stretch ----
+  // Kepala chibi itu berat, jadi jalannya mesti mantul. Fase stance (0/2)
+  // badan turun & agak gepeng, fase passing (1/3) naik & agak jangkung.
+  const stance = s0 === 0 || s0 === 2
+  const bodyY = idle ? 1 : stance ? 1 : -1
+  const squash = idle ? 0 : stance ? 1 : 0
+  const headY = idle ? 1 : stance ? 1 : 0
+  const lean = idle ? 0 : s0 === 0 ? -1 : s0 === 2 ? 1 : 0
+
+  const liftL = idle ? 0 : s0 === 0 ? 3 : s0 === 2 ? 0 : 1
+  const liftR = idle ? 0 : s0 === 2 ? 3 : s0 === 0 ? 0 : 1
+  const offL = idle ? 0 : s0 === 0 ? -1 : s0 === 2 ? 2 : 0
+  const offR = idle ? 0 : s0 === 2 ? -1 : s0 === 0 ? 2 : 0
+
+  const cx = ox + 24
+
+  // ---- Bayangan ----
+  ctx.fillStyle = 'rgba(0,0,0,0.26)'
   ctx.beginPath()
-  ctx.ellipse(ox + 24, 45, 11, 3.5, 0, 0, Math.PI * 2)
+  ctx.ellipse(cx, 45, idle ? 10 : 9, 3.2, 0, 0, Math.PI * 2)
   ctx.fill()
 
-  // Jubah kosmetik — paling belakang
+  // ---- Jubah kosmetik (paling belakang) ----
   if (cos?.cape) {
     const cp = tone(cos.cape)
-    px(ctx, ox + 8, 18 + bodyY, 32, 24, cp.out)
-    px(ctx, ox + 9, 19 + bodyY, 30, 22, cp.base)
-    px(ctx, ox + 9, 19 + bodyY, 30, 2, cp.light)
-    px(ctx, ox + 14, 24 + bodyY, 1, 16, cp.dark)
-    px(ctx, ox + 33, 24 + bodyY, 1, 16, cp.dark)
+    rrPx(ctx, ox + 13, 23 + bodyY, 22, 19, 6, cp.out)
+    rrPx(ctx, ox + 14, 24 + bodyY, 20, 17, 5, cp.base)
+    px(ctx, ox + 17, 25 + bodyY, 14, 2, cp.light)
+    px(ctx, ox + 19, 29 + bodyY, 1, 11, cp.dark)
+    px(ctx, ox + 28, 29 + bodyY, 1, 11, cp.dark)
   }
 
-  // ---- Kaki + sepatu ----
-  const legY = 33
-  px(ctx, ox + 15 + offL, legY, 7, 10 - liftL, pants.out)
-  px(ctx, ox + 16 + offL, legY, 5, 9 - liftL, pants.base)
-  px(ctx, ox + 16 + offL, legY, 2, 9 - liftL, pants.light)
-  px(ctx, ox + 26 + offR, legY, 7, 10 - liftR, pants.out)
-  px(ctx, ox + 27 + offR, legY, 5, 9 - liftR, pants.base)
-  px(ctx, ox + 27 + offR, legY, 2, 9 - liftR, pants.light)
-  // Sepatu
-  px(ctx, ox + 14 + offL, 43 - liftL, 9, 4, shoes.out)
-  px(ctx, ox + 15 + offL, 43 - liftL, 7, 2, shoes.base)
-  px(ctx, ox + 15 + offL, 43 - liftL, 3, 1, shoes.light)
-  px(ctx, ox + 25 + offR, 43 - liftR, 9, 4, shoes.out)
-  px(ctx, ox + 26 + offR, 43 - liftR, 7, 2, shoes.base)
-  px(ctx, ox + 26 + offR, 43 - liftR, 3, 1, shoes.light)
+  // ---- Kaki buntek + sepatu bulat ----
+  const legY = 34 + bodyY
+  const kaki = (x: number, lift: number) => {
+    rrPx(ctx, x, legY - lift, 7, 8, 3, pants.out)
+    rrPx(ctx, x + 1, legY + 1 - lift, 5, 6, 2, pants.base)
+    px(ctx, x + 2, legY + 2 - lift, 1, 3, pants.light)
+  }
+  const sepatu = (x: number, lift: number) => {
+    rrPx(ctx, x - 1, legY + 6 - lift, 9, 5, 2, shoes.out)
+    rrPx(ctx, x, legY + 7 - lift, 7, 3, 2, shoes.base)
+    px(ctx, x + 1, legY + 7 - lift, 3, 1, shoes.light)
+  }
+  kaki(ox + 16 + offL + lean, liftL)
+  kaki(ox + 25 + offR + lean, liftR)
+  sepatu(ox + 16 + offL + lean, liftL)
+  sepatu(ox + 25 + offR + lean, liftR)
 
-  // ---- Badan + armor ----
-  drawTorso(ctx, ox + 13, 19 + bodyY, 22, 16, shirt, armorId, back, cos?.emblem)
+  // ---- Leher (di belakang badan, cuma nyembul dikit) ----
+  const hcx = cx + lean + (side ? (hadapKiri ? -1 : 1) : 0)
+  const hcy = 14 + headY
+  px(ctx, hcx - 3, hcy + 8, 6, 4, skin.dark)
 
-  // ---- Tangan (ayun berlawanan kaki) ----
+  // ---- Badan mungil ----
+  const bx = cx - 8 + lean
+  const by = 24 + bodyY + squash
+  const bw = 16
+  const bh = 12 - squash
+  drawTorso(ctx, bx, by, bw, bh, shirt, armorId, back, cos?.emblem)
+
+  // ---- Tangan buntek (ayun berlawanan kaki) ----
   const armSwing = idle ? 0 : s0 === 0 ? -2 : s0 === 2 ? 2 : 0
-  // Zirah/jaket nutup lengan sampai pergelangan; baju biasa cuma separuh
   const sleeveHex = ARMOR_SLEEVE[armorId] ?? shirt
   const armored = ARMOR_SLEEVE[armorId] != null
   const drawArm = (ax: number, ay: number) => {
-    px(ctx, ax, ay, 5, 11, skin.out)
-    px(ctx, ax + 1, ay + 1, 3, 9, skin.base)
-    px(ctx, ax + 1, ay + 1, 1, 9, skin.light)
+    rrPx(ctx, ax, ay, 5, 10, 2, skin.out)
+    rrPx(ctx, ax + 1, ay + 1, 3, 8, 1, skin.base)
     const sl = tone(sleeveHex)
-    const sleeveH = armored ? 9 : 5
-    px(ctx, ax, ay, 5, sleeveH, sl.out)
-    px(ctx, ax + 1, ay + 1, 3, sleeveH - 1, sl.base)
-    px(ctx, ax + 1, ay + 1, 1, sleeveH - 1, sl.light)
-    // Sarung tangan besi buat zirah
+    const sleeveH = armored ? 7 : 4
+    rrPx(ctx, ax, ay, 5, sleeveH, 2, sl.out)
+    rrPx(ctx, ax + 1, ay + 1, 3, sleeveH - 1, 1, sl.base)
+    px(ctx, ax + 1, ay + 1, 1, sleeveH - 2, sl.light)
     if (armorId === 'besi' || armorId === 'titan') {
-      px(ctx, ax, ay + sleeveH, 5, 3, sl.out)
-      px(ctx, ax + 1, ay + sleeveH, 3, 2, sl.dark)
+      rrPx(ctx, ax, ay + sleeveH, 5, 4, 2, sl.out)
+      rrPx(ctx, ax + 1, ay + sleeveH, 3, 3, 1, sl.dark)
     }
   }
+  // Lengan nempel di bahu (dulu ada jarak, jadi kelihatan copot)
+  const armY = 25 + bodyY
   if (side) {
-    drawArm(ox + 9 + armSwing, 21 + bodyY)
-    drawArm(ox + 34 - armSwing, 21 + bodyY)
+    drawArm(bx - 4 + armSwing, armY)
+    drawArm(bx + bw - 1 - armSwing, armY)
   } else {
-    drawArm(ox + 9, 21 + bodyY - armSwing)
-    drawArm(ox + 34, 21 + bodyY + armSwing)
+    drawArm(bx - 4, armY - armSwing)
+    drawArm(bx + bw - 1, armY + armSwing)
   }
 
-  // ---- Leher ----
-  px(ctx, ox + 21, 17 + bodyY, 6, 3, skin.dark)
-
-  // ---- Kepala ----
-  const hy = 5 + bodyY
-  px(ctx, ox + 14, hy, 20, 14, skin.out)
-  px(ctx, ox + 15, hy + 1, 18, 12, skin.base)
-  // Shading pipi kanan (cahaya dari kiri-atas)
-  px(ctx, ox + 29, hy + 3, 4, 9, skin.dark)
-  px(ctx, ox + 16, hy + 2, 4, 4, skin.light)
+  // ---- Kepala bulat gede (ciri chibi) ----
+  ovalPx(ctx, hcx, hcy, 11, 10, INK)
+  ovalPx(ctx, hcx, hcy, 10, 9, skin.out)
+  ovalPx(ctx, hcx, hcy, 9, 8, skin.base)
+  // Shading pipi kanan-bawah (cahaya dari kiri-atas). Sengaja tipis —
+  // versi tebal bikin dagunya kelihatan kotor / kayak berjenggot.
+  ovalPx(ctx, hcx + 6, hcy + 2, 3, 4, shade(c.skin, -0.16))
+  ovalPx(ctx, hcx - 4, hcy - 2, 4, 3, skin.light)
 
   // ---- Rambut / helm ----
   if (cos?.helmet) {
     const hm = tone(cos.helmet)
-    px(ctx, ox + 13, hy - 3, 22, 9, hm.out)
-    px(ctx, ox + 14, hy - 2, 20, 7, hm.base)
-    px(ctx, ox + 14, hy - 2, 20, 2, hm.light)
-    px(ctx, ox + 13, hy + 3, 3, 7, hm.out)
-    px(ctx, ox + 32, hy + 3, 3, 7, hm.out)
-    px(ctx, ox + 14, hy + 4, 1, 5, hm.base)
-    px(ctx, ox + 33, hy + 4, 1, 5, hm.base)
+    ovalTopPx(ctx, hcx, hcy, 11, 10, 0, hm.out)
+    ovalTopPx(ctx, hcx, hcy, 10, 9, -1, hm.base)
+    ovalPx(ctx, hcx - 4, hcy - 5, 4, 2, hm.light)
+    rrPx(ctx, hcx - 11, hcy - 1, 3, 8, 1, hm.out)
+    rrPx(ctx, hcx + 8, hcy - 1, 3, 8, 1, hm.out)
+    px(ctx, hcx - 10, hcy, 1, 6, hm.base)
+    px(ctx, hcx + 9, hcy, 1, 6, hm.dark)
   } else if (back) {
-    // Tampak belakang: yang kelihatan hampir semuanya rambut, bukan kulit
-    px(ctx, ox + 13, hy - 2, 22, 16, hair.out)
-    px(ctx, ox + 14, hy - 1, 20, 14, hair.base)
-    px(ctx, ox + 15, hy, 8, 3, hair.light)
-    // Pusaran rambut + ujung bawah bergerigi (tengkuk)
-    px(ctx, ox + 22, hy + 2, 3, 3, hair.dark)
-    for (let i = 0; i < 5; i++) {
-      px(ctx, ox + 15 + i * 4, hy + 13, 3, i % 2 === 0 ? 2 : 1, hair.dark)
+    // Tampak belakang: batok penuh rambut
+    ovalPx(ctx, hcx, hcy - 1, 11, 10, hair.out)
+    ovalPx(ctx, hcx, hcy - 1, 10, 9, hair.base)
+    // Rim light — WAJIB buat rambut gelap. Tanpa ini kepala Shaka (hitam)
+    // dari belakang cuma gumpalan hitam polos tanpa bentuk.
+    ovalTopPx(ctx, hcx - 1, hcy - 1, 9, 8, -6, kilauRambut)
+    px(ctx, hcx - 8, hcy - 3, 1, 3, kilauRambut)
+    ovalPx(ctx, hcx + 1, hcy - 2, 2, 1, hair.dark) // pusaran
+    for (let i = 0; i < 4; i++) {
+      px(ctx, hcx - 8 + i * 4, hcy + 6, 3, i % 2 === 0 ? 3 : 2, hair.dark)
     }
+    // Rambut samping — biar siluet belakang ga cuma bulat polos kayak bola
+    rrPx(ctx, hcx - 11, hcy - 4, 2, 9, 1, hair.out)
+    rrPx(ctx, hcx + 9, hcy - 4, 2, 9, 1, hair.out)
   } else {
-    // Rambut ikal — poni bergerigi, bukan blok rata
-    px(ctx, ox + 13, hy - 2, 22, 7, hair.out)
-    px(ctx, ox + 14, hy - 1, 20, 5, hair.base)
-    px(ctx, ox + 15, hy - 1, 8, 2, hair.light)
-    // Gerigi poni
-    for (let i = 0; i < 5; i++) {
-      const gx = ox + 15 + i * 4
-      px(ctx, gx, hy + 4, 3, i % 2 === 0 ? 2 : 1, hair.base)
+    // Batok atas — berhenti di atas mata, jadi mukanya lega
+    ovalTopPx(ctx, hcx, hcy, 11, 10, -4, hair.out)
+    ovalTopPx(ctx, hcx, hcy, 10, 9, -5, hair.base)
+    // Poni: lengkung kecil tinggi-rendah, BERHENTI di atas mata. Versi
+    // sebelumnya turun sampai nutupin separuh mata — mukanya jadi mengantuk
+    // dan wajahnya cuma kebagian celah sempit.
+    const poniY = hcy - 8
+    const poni = [
+      [hcx - 9, 4],
+      [hcx - 4, 6],
+      [hcx + 1, 5],
+      [hcx + 6, 3],
+    ] as const
+    for (const [gx, gh] of poni) {
+      rrPx(ctx, gx, poniY, 5, gh, 2, hair.base)
     }
-    // Sisi rambut nutup telinga
-    px(ctx, ox + 13, hy + 2, 3, 6, hair.out)
-    px(ctx, ox + 32, hy + 2, 3, 6, hair.out)
-    px(ctx, ox + 14, hy + 3, 1, 4, hair.base)
+    // Kilau rambut — dikuatkan biar rambut hitam tetap ada bentuknya
+    rrPx(ctx, hcx - 8, hcy - 9, 5, 2, 1, kilauRambut)
+    px(ctx, hcx - 3, hcy - 10, 3, 1, kilauRambut)
+    // Rambut samping nutup telinga — tipis, biar muka ga kejepit
+    rrPx(ctx, hcx - 11, hcy - 4, 2, 8, 1, hair.out)
+    rrPx(ctx, hcx + 9, hcy - 4, 2, 8, 1, hair.out)
   }
 
   // ---- Muka (tampak belakang: kosong) ----
   if (back) return
 
-  const eyeY = hy + 7
+  // Mata BESAR — paling nentuin kesan "lucu"
+  const eyeY = hcy + 2
+  const geser = side ? (hadapKiri ? -2 : 2) : 0
+  const exL = hcx - 5 + geser
+  const exR = hcx + 5 + geser
+
+  const mataBulat = (ex: number) => {
+    ovalPx(ctx, ex, eyeY, 3, 4, INK)
+    ovalPx(ctx, ex, eyeY, 2, 3, '#ffffff')
+    ovalPx(ctx, ex, eyeY + 1, 2, 2, '#33304a') // iris
+    px(ctx, ex - 2, eyeY - 2, 2, 2, '#ffffff') // kilau
+  }
+
   if (cos?.mask) {
     const mk = tone(cos.mask)
-    px(ctx, ox + 14, eyeY - 2, 20, 6, mk.out)
-    px(ctx, ox + 15, eyeY - 1, 18, 4, mk.base)
-    px(ctx, ox + 18, eyeY, 5, 3, '#ffffff')
-    px(ctx, ox + 26, eyeY, 5, 3, '#ffffff')
-    px(ctx, ox + 20, eyeY + 1, 2, 2, '#2b2b2b')
-    px(ctx, ox + 28, eyeY + 1, 2, 2, '#2b2b2b')
-  } else if (c.glasses) {
-    // Kacamata bulat khas Haqi — bingkai + lensa + kilau
-    px(ctx, ox + 16, eyeY - 2, 8, 7, INK)
-    px(ctx, ox + 25, eyeY - 2, 8, 7, INK)
-    px(ctx, ox + 17, eyeY - 1, 6, 5, '#cfe4f0')
-    px(ctx, ox + 26, eyeY - 1, 6, 5, '#cfe4f0')
-    px(ctx, ox + 19, eyeY, 3, 3, '#2b2b2b')
-    px(ctx, ox + 28, eyeY, 3, 3, '#2b2b2b')
-    px(ctx, ox + 19, eyeY, 1, 1, '#ffffff')
-    px(ctx, ox + 28, eyeY, 1, 1, '#ffffff')
-    px(ctx, ox + 24, eyeY, 1, 1, INK) // jembatan
-    px(ctx, ox + 17, eyeY - 1, 2, 1, 'rgba(255,255,255,0.75)')
+    rrPx(ctx, hcx - 10, eyeY - 4, 20, 8, 3, mk.out)
+    rrPx(ctx, hcx - 9, eyeY - 3, 18, 6, 2, mk.base)
+    ovalPx(ctx, exL, eyeY, 3, 3, '#ffffff')
+    ovalPx(ctx, exR, eyeY, 3, 3, '#ffffff')
+    ovalPx(ctx, exL, eyeY, 2, 2, '#2b2b2b')
+    ovalPx(ctx, exR, eyeY, 2, 2, '#2b2b2b')
   } else {
-    // Mata + alis
-    px(ctx, ox + 18, eyeY - 2, 5, 1, hair.dark)
-    px(ctx, ox + 26, eyeY - 2, 5, 1, hair.dark)
-    px(ctx, ox + 18, eyeY, 4, 4, '#ffffff')
-    px(ctx, ox + 26, eyeY, 4, 4, '#ffffff')
-    px(ctx, ox + 19, eyeY + 1, 2, 2, '#2b2b2b')
-    px(ctx, ox + 28, eyeY + 1, 2, 2, '#2b2b2b')
-    px(ctx, ox + 19, eyeY + 1, 1, 1, '#ffffff')
-    px(ctx, ox + 28, eyeY + 1, 1, 1, '#ffffff')
+    if (c.glasses) {
+      // Kacamata bulat khas Haqi. ovalPx itu ISI PENUH, bukan garis — jadi
+      // cincinnya dibikin dua langkah: piringan INK dulu, lalu isinya
+      // "dikembalikan" ke warna kulit. Kalau cuma ditumpuk tint transparan,
+      // hasilnya piringan gelap pekat yang nutupin mata (sempat kejadian).
+      for (const ex of [exL, exR]) {
+        ovalPx(ctx, ex, eyeY, 6, 6, INK)
+        ovalPx(ctx, ex, eyeY, 5, 5, skin.base)
+      }
+      px(ctx, exL + 6, eyeY, 4, 1, INK) // jembatan
+    } else {
+      // Alis melengkung tipis
+      px(ctx, exL - 2, eyeY - 5, 4, 1, hair.dark)
+      px(ctx, exR - 2, eyeY - 5, 4, 1, hair.dark)
+    }
+    mataBulat(exL)
+    mataBulat(exR)
+    if (c.glasses) {
+      // Kilau lensa — digambar TERAKHIR biar kelihatan di atas kaca
+      px(ctx, exL - 4, eyeY - 3, 2, 1, 'rgba(255,255,255,0.55)')
+      px(ctx, exR - 4, eyeY - 3, 2, 1, 'rgba(255,255,255,0.55)')
+    }
   }
-  // Hidung + mulut
-  px(ctx, ox + 23, eyeY + 4, 2, 2, skin.dark)
-  px(ctx, ox + 21, eyeY + 7, 6, 1, shade(c.skin, -0.42))
-  px(ctx, ox + 22, eyeY + 8, 4, 1, shade(c.skin, -0.25))
+
+  // Pipi merona — kecil & tipis. Versi sebelumnya kegedean sampai kebaca
+  // kayak coretan perang, bukan semu merah.
+  const blush = 'rgba(255,165,165,0.32)'
+  px(ctx, exL - 3, eyeY + 4, 3, 1, blush)
+  px(ctx, exR + 1, eyeY + 4, 3, 1, blush)
+
+  // Hidung titik + senyum kecil melengkung
+  px(ctx, hcx + geser, eyeY + 3, 1, 1, skin.dark)
+  const my = eyeY + 6
+  const mulut = shade(c.skin, -0.5)
+  px(ctx, hcx - 1 + geser, my, 3, 1, mulut)
+  px(ctx, hcx - 2 + geser, my - 1, 1, 1, mulut)
+  px(ctx, hcx + 2 + geser, my - 1, 1, 1, mulut)
 }
+
 
 // Key atlas per kombinasi. Di-generate lazy — cuma kombo yang kepakai.
 export function heroAtlasKey(heroId: string, cosmeticId: string, armorId: string) {
