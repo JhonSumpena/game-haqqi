@@ -79,7 +79,7 @@ export class MenuScene extends Phaser.Scene {
       .setDepth(2)
 
     this.add
-      .text(width / 2, height * 0.34, 'Petualangan di Jakarta Timur', {
+      .text(width / 2, height * 0.28, 'Petualangan di Jakarta Timur', {
         fontFamily: '"Pixelify Sans", sans-serif',
         fontSize: `${fs(0.058, 0.03)}px`,
         color: '#e8e8f0',
@@ -102,7 +102,7 @@ export class MenuScene extends Phaser.Scene {
     // `ikon` = key ikon pixel yang ditempel di kiri teks. Dulu di sini emoji
     // dijadikan bagian dari string tombol — ukuran & bentuknya beda-beda per
     // OS/font, dan ga nyambung sama gaya pixel game-nya.
-    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number, desc?: string, ikon?: string) => {
+    const makeBtn = (text: string, y: number, maxW: number, color: number, border: number, desc?: string, ikon?: string, geserX = 0) => {
       const btnSize = fitFont(text, fs(0.075, 0.038), 'Pixelify Sans', maxW)
       const padX = 30
       const padY = 12
@@ -113,7 +113,7 @@ export class MenuScene extends Phaser.Scene {
           color: '#ffffff',
         })
         .setOrigin(0.5)
-      t.setPosition(width / 2, y)
+      t.setPosition(width / 2 + geserX, y)
       // Depth 15 → tombol lobby di bawah overlay picker (20) & kredit (30),
       // biar ga nangkring di atas overlay (bug: tombol start keliatan dobel)
       const box = this.add.graphics().setDepth(15)
@@ -146,7 +146,7 @@ export class MenuScene extends Phaser.Scene {
       let descT: Phaser.GameObjects.Text | null = null
       if (desc) {
         descT = this.add
-          .text(width / 2, y + t.height / 2 + padY + 8, desc, {
+          .text(width / 2 + geserX, y + t.height / 2 + padY + 8, desc, {
             fontFamily: '"Pixelify Sans", sans-serif',
             fontSize: `${Math.max(10, fs(0.032, 0.017))}px`,
             color: '#d8d8e8',
@@ -447,49 +447,89 @@ export class MenuScene extends Phaser.Scene {
       renderInfo()
     }
 
-    if (save) {
-      // Ada save → 2 tombol story: lanjut dari bab tersimpan, atau mulai baru
-      const cont = makeBtn('MODE STORY — LANJUT', height * 0.38, width * 0.82, 0x2ecc71, 0x9dffc8,
-        `Lanjut Bab ${save.chapter + 1} • cerita 8 bab`, 'book')
-      cont.t.on('pointerdown', () => startStory(save.chapter))
+    // ===== Tata letak menu =====
+    // Dulu tiap varian dapat tombol besar sendiri (STORY-LANJUT, STORY-BARU,
+    // ADVENTURE, MABAR, PAPAN SKOR, KREDIT = 6 baris) dan layarnya penuh
+    // sampai deskripsi tombol tumpang tindih.
+    //
+    // Sekarang: 3 tombol besar (satu per mode) + tautan kecil "mulai dari
+    // awal" nempel di bawahnya. Mode yang belum punya progres ga nampilin
+    // tautan itu sama sekali.
+    const linkUlang = (y: number, label: string, cb: () => void) => {
+      const t = this.add
+        .text(width / 2, y, label, {
+          fontFamily: '"Pixelify Sans", sans-serif',
+          fontSize: `${Math.max(11, fs(0.03, 0.016))}px`,
+          color: '#ffb84d',
+          stroke: '#1a0e00',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(16)
+        .setInteractive({ useHandCursor: true })
+      t.on('pointerover', () => t.setColor('#ffd93d'))
+      t.on('pointerout', () => t.setColor('#ffb84d'))
+      t.on('pointerdown', cb)
+      return t
+    }
 
-      const fresh = makeBtn('MODE STORY — MULAI BARU', height * 0.5, width * 0.82, 0x27ae60, 0x9dffc8,
-        'Mulai Bab 1 • reset semua progres', 'book')
-      fresh.t.on('pointerdown', () => {
+    const adaStory = !!save && (save.chapter ?? 0) > 0
+    const adaAdventure = !!save && save.mode === 'adventure' && (save.floor ?? 0) > 1
+
+    // --- STORY ---
+    const yStory = height * 0.36
+    const story = makeBtn(
+      adaStory ? 'MODE STORY — LANJUT' : 'MODE STORY',
+      yStory, width * 0.8, 0x2ecc71, 0x9dffc8,
+      adaStory ? `Lanjut Bab ${save!.chapter + 1} • cerita 8 bab` : 'Cerita 8 bab — buka party & senjata',
+      'book'
+    )
+    story.t.on('pointerdown', () => startStory(adaStory ? save!.chapter : 0))
+    if (adaStory) {
+      linkUlang(yStory + height * 0.075, 'mulai dari awal', () => {
         clearSave()
         startStory(0)
       })
-
-      // Adventure — SELALU tersedia di lobby (ga perlu selesai story dulu)
-      const adv = makeBtn('MODE ADVENTURE', height * 0.62, width * 0.82, 0x8e44ad, 0xd9a0ff,
-        'Endless — floor makin dalam makin susah', 'map')
-      adv.t.on('pointerdown', () => showAdventurePicker())
-
-      // Co-op online — 2-4 pemain lewat kode ruang
-      const coop = makeBtn('MAIN BERSAMA', height * 0.74, width * 0.82, 0x2ecc71, 0x9dffc8,
-        'Co-op online 2-4 pemain — ajak anak/temen mabar', 'party')
-      coop.t.on('pointerdown', () => {
-        this.sound.play('pickup')
-        MusicManager.stop(this)
-        this.scene.start('Lobby')
-      })
-    } else {
-      const start = makeBtn('MODE STORY', height * 0.44, width * 0.82, 0xffd93d, 0xfff3b0,
-        'Cerita 8 bab — buka party & senjata', 'book')
-      start.t.on('pointerdown', () => startStory(0))
-
-      const adv = makeBtn('MODE ADVENTURE', height * 0.6, width * 0.82, 0x8e44ad, 0xd9a0ff,
-        'Endless — floor makin dalam makin susah', 'map')
-      adv.t.on('pointerdown', () => showAdventurePicker())
-
-      const coop = makeBtn('MAIN BERSAMA', height * 0.76, width * 0.82, 0x2ecc71, 0x9dffc8,
-        'Co-op online 2-4 pemain', 'party')
-      coop.t.on('pointerdown', () => {
-        this.sound.play('pickup')
-        MusicManager.stop(this)
-        this.scene.start('Lobby')
-      })
     }
+
+    // --- ADVENTURE ---
+    const yAdv = height * 0.53
+    const adv = makeBtn(
+      adaAdventure ? 'ADVENTURE — LANJUT' : 'MODE ADVENTURE',
+      yAdv, width * 0.8, 0x8e44ad, 0xd9a0ff,
+      adaAdventure ? `Lanjut Lantai ${save!.floor} • level ${save!.level ?? 1}` : 'Endless — makin dalam makin susah',
+      'map'
+    )
+    adv.t.on('pointerdown', () => {
+      if (!adaAdventure) {
+        showAdventurePicker()
+        return
+      }
+      // Lanjut: langsung masuk pakai hero/job/floor tersimpan, ga usah
+      // lewat pemilih karakter lagi
+      this.registry.set('mode', 'adventure')
+      this.registry.set('floor', save!.floor ?? 1)
+      this.registry.remove('netRole')
+      this.registry.remove('netFloor')
+      this.sound.play('pickup')
+      MusicManager.stop(this)
+      this.scene.start('Game')
+    })
+    if (adaAdventure) {
+      // Adventure "mulai dari awal" TIDAK menghapus save story — cuma
+      // nge-reset progres adventure-nya lewat pemilih karakter (yang emang
+      // nyetel floor balik ke 1)
+      linkUlang(yAdv + height * 0.075, 'mulai dari awal', () => showAdventurePicker())
+    }
+
+    // --- MABAR ---
+    const coop = makeBtn('MAIN BERSAMA', height * 0.7, width * 0.8, 0x2ecc71, 0x9dffc8,
+      'Co-op 2-4 pemain — level selalu mulai dari nol', 'party')
+    coop.t.on('pointerdown', () => {
+      this.sound.play('pickup')
+      MusicManager.stop(this)
+      this.scene.start('Lobby')
+    })
 
     // Versi
     this.add
@@ -619,12 +659,14 @@ export class MenuScene extends Phaser.Scene {
       document.body.appendChild(panel)
     }
 
-    const lbBtn = makeBtn('PAPAN SKOR', height * 0.88, width * 0.34, 0x8a6a1a, 0xffd93d, undefined, 'trophy')
+    // Papan skor & kredit disejajarkan dalam satu baris — dulu dua baris
+    // terpisah dan bikin bagian bawah menu sesak
+    const lbBtn = makeBtn('PAPAN SKOR', height * 0.87, width * 0.34, 0x8a6a1a, 0xffd93d, undefined, 'trophy', -width * 0.2)
     lbBtn.box.setDepth(21)
     lbBtn.t.setDepth(22)
     lbBtn.t.on('pointerdown', () => showLeaderboard())
 
-    const creditBtn = makeBtn('KREDIT', height * 0.95, width * 0.3, 0x2c3e50, 0x8fa3b8, undefined, 'book')
+    const creditBtn = makeBtn('KREDIT', height * 0.87, width * 0.26, 0x2c3e50, 0x8fa3b8, undefined, 'book', width * 0.22)
     creditBtn.box.setDepth(21)
     creditBtn.t.setDepth(22)
     creditBtn.t.on('pointerdown', () => showCredits())

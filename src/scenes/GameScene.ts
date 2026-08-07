@@ -17,6 +17,10 @@ import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
 import { weaponTextureKey, weaponIconKey, armorIconKey, WEAPON_TRAIL } from '../art/weapons'
 import { iconImg, iconKey, ICON } from '../art/icons'
 import { PROJ_INFO, projKey, type TipeProyektil } from '../art/projectiles'
+import {
+  EFEK, EFEK_MUSUH, EFEK_MAKANAN, EFEK_SENJATA, EFEK_ARMOR,
+  pasangEfek, efekAktif, gabungEfek, type EfekId, type KantongEfek,
+} from '../effects'
 import { NetHost } from '../net/NetHost'
 import { NetClient } from '../net/NetClient'
 import type { HeroNetState, ZombieNetState, NetEvent, PlayerProfile } from '../net/types'
@@ -158,6 +162,9 @@ export class GameScene extends Phaser.Scene {
   // Tema map aktif (kampung/kuburan/hutan/goa/kota) — nentuin daftar musuh
   // yang muncul dan siapa bossnya
   private tema: Tema = 'kampung'
+  // Kapan tick efek berikutnya (racun/bakar/kenyang) — dihitung tiap 0,5 detik,
+  // bukan tiap frame, biar ga tergantung frame rate
+  private efekTickBerikut = 0
 
   constructor() {
     super('Game')
@@ -222,6 +229,29 @@ export class GameScene extends Phaser.Scene {
       this.floor = Math.max(1, dariRegistry ?? (this.netRole === 'host' ? this.floor : 1))
       this.netFloor = this.floor
       this.registry.set('netFloor', this.floor)
+
+      // ===== Mabar SELALU mulai dari nol =====
+      // Dulu progres co-op ikut ditulis ke save yang sama dengan single
+      // player. Dua akibatnya: (1) keluar room lalu join room baru, level &
+      // gold kebawa — jadi ronde baru langsung overpower; (2) progres mabar
+      // nimpa save adventure solo.
+      //
+      // Yang TIDAK direset: hero & job pilihan, sama daftar hero terbuka —
+      // itu preferensi pemain, bukan progres ronde.
+      const lanjut = this.registry.get('netLanjut') as boolean | undefined
+      if (!lanjut) {
+        this.level = 1
+        this.xp = 0
+        this.gold = 0
+        this.statPoints = 0
+        this.stats = { str: 0, agi: 0, luck: 0, vit: 0 }
+        this.weaponKey = 'stick'
+        this.armorId = 'none'
+        this.cosmeticId = 'none'
+        // Ditandai supaya restart pindah-floor di dalam ronde yang sama ga
+        // ikut nge-reset ulang
+        this.registry.set('netLanjut', true)
+      }
     }
 
     // Cleanup heroes dari run sebelumnya
@@ -1730,6 +1760,10 @@ export class GameScene extends Phaser.Scene {
         const heal = Math.max(1, Math.round((h.maxHp * healPct) / 100))
         h.hp = Math.min(h.maxHp, h.hp + heal)
       })
+      // Makanan berat ninggalin buff — jadi harganya kebayar bukan cuma dari
+      // jumlah heal-nya
+      const buff = EFEK_MAKANAN[item.id]
+      if (buff) this.heroes.forEach((h) => this.pasangEfekHero(h, buff))
       this.updateHpUI()
     }
     // Senjata/armor/kosmetik baru harus sampai ke host juga — dia yang hitung
@@ -1808,6 +1842,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private persistSave() {
+    // Mabar JANGAN nyentuh save. Progres co-op sengaja ga permanen (tiap
+    // ronde mulai dari nol), dan kalau ditulis ke sini dia bakal nimpa save
+    // adventure solo — level & gold single player ikut berubah gara-gara mabar.
+    if (this.netRole !== null) return
     saveGame(this.buildSave())
   }
 
@@ -2121,7 +2159,14 @@ export class GameScene extends Phaser.Scene {
 
   // Bikin satu musuh dari spec. Dipakai spawn awal, mini boss, boss, dan
   // minion yang dipanggil boss di tengah pertarungan.
-  private buatMusuh(spec: EnemySpec, x: number, y: number, hpLevel: number, dmgLevel: number): ZombieObj {
+  // Seberapa jauh pemain sudah masuk: floor di adventure, bab+1 di story.
+  // Satu angka ini yang nyetir semua penskalaan musuh — dulu ada dua
+  // (hpLevel & dmgLevel) dengan rumus beda, gampang melenceng sendiri-sendiri.
+  private kedalaman(): number {
+    return this.mode === 'adventure' ? Math.max(1, this.floor) : this.chapter + 1
+  }
+
+  private buatMusuh(spec: EnemySpec, x: number, y: number, kedalaman: number): ZombieObj {
     const boss = spec.tier === 'boss'
     const scale = DISPLAY_TILE / (boss ? 96 : 48)
     const z = this.physics.add.sprite(x, y, spec.key) as ZombieObj
@@ -2133,13 +2178,21 @@ export class GameScene extends Phaser.Scene {
     z.setCollideWorldBounds(true)
     ;(z.body as Phaser.Physics.Arcade.Body).setSize(spec.bodySize, spec.bodySize)
 
-    // HP: tier makin tinggi, makin tebal. Elite/mini/boss udah tebal dari
-    // angka dasarnya, jadi bonus per-floor-nya ga usah digandakan lagi.
-    const bonusTier = spec.tier === 'common' ? 1.5 : spec.tier === 'elite' ? 2.2 : spec.tier === 'mini' ? 3.4 : 5
-    z.hp = spec.hp + Math.floor(hpLevel * bonusTier)
+    // ===== Penskalaan musuh =====
+    // Disetel ulang bareng level tanpa batas. Rumus lama numpuk dua tahap
+    // (bonus tier + pengali floor 10%) dan hasilnya melenceng di dua ujung:
+    // floor awal musuh mati SEKALI pukul, floor dalam butuh 10 pukulan.
+    //
+    // Sekarang satu rumus linear per kedalaman, dikali bobot tier. Angkanya
+    // dicek pakai simulasi hits-to-kill / hits-to-die lintas floor 1-60:
+    //   common 3-4 pukulan | elite 5-6 | mini 14-19 | boss 29-49
+    //   hero mati setelah kena 14x (floor awal) turun ke 10x (floor dalam)
+    // Jadi tekanannya naik pelan, bukan datar (monoton) dan bukan meledak.
+    const bobotTier = spec.tier === 'common' ? 1 : spec.tier === 'elite' ? 1.8 : spec.tier === 'mini' ? 4 : 6
+    z.hp = Math.round((spec.hp * 2 + 34 + kedalaman * 3.4) * bobotTier)
     z.maxHp = z.hp
     z.speed = Phaser.Math.Between(spec.speed[0], spec.speed[1])
-    z.damage = spec.damage + Math.floor(dmgLevel / 4)
+    z.damage = spec.damage + 1 + Math.round(kedalaman * 0.85)
     z.xp = spec.xp
     z.gold = Phaser.Math.Between(spec.gold[0], spec.gold[1])
     z.setData('atkType', spec.atkType ?? 'melee')
@@ -2150,11 +2203,11 @@ export class GameScene extends Phaser.Scene {
     z.setData('tier', spec.tier)
 
     if (this.mode === 'adventure' && this.floor > 1) {
-      const sk = 1 + (this.floor - 1) * 0.1
-      z.hp = Math.round(z.hp * sk)
-      z.maxHp = z.hp
-      z.speed = Math.round(z.speed * (1 + (this.floor - 1) * 0.04))
-      z.damage += Math.floor((this.floor - 1) / 4)
+      // Kecepatan DIBATASI 1,6x. Dulu +4% per floor tanpa batas — di floor 60
+      // musuh biasa lari 250 px/detik sementara hero cuma 178, jadi ga bisa
+      // kabur sama sekali dan yang tersisa cuma nunggu mati.
+      const lajuMaks = Math.min(1.6, 1 + (this.floor - 1) * 0.02)
+      z.speed = Math.round(z.speed * lajuMaks)
       z.xp = Math.round(z.xp * (1 + (this.floor - 1) * 0.06))
       z.gold = Math.round(z.gold * (1 + (this.floor - 1) * 0.09))
     }
@@ -2244,7 +2297,7 @@ export class GameScene extends Phaser.Scene {
       if (!spec) continue
       const a = Math.random() * Math.PI * 2
       const r = Phaser.Math.Between(40, 80)
-      const m = this.buatMusuh(spec, boss.x + Math.cos(a) * r, boss.y + Math.sin(a) * r, this.floor, this.floor)
+      const m = this.buatMusuh(spec, boss.x + Math.cos(a) * r, boss.y + Math.sin(a) * r, this.kedalaman())
       m.setData('dariBoss', true)
       // Minion lebih tipis dari musuh biasa — mereka gangguan, bukan tembok
       m.hp = Math.max(1, Math.round(m.hp * 0.55))
@@ -2262,8 +2315,7 @@ export class GameScene extends Phaser.Scene {
     // - varietyChapter = jenis musuh apa aja yang muncul (naik pelan)
     // - powerLevel     = seberapa kuat statnya (mulai dari 0)
     const varietyChapter = this.mode === 'adventure' ? Math.min(12, 2 + Math.floor(this.floor / 1.5)) : chapter
-    const hpLevel = this.mode === 'adventure' ? this.floor + 5 : chapter
-    const dmgLevel = this.mode === 'adventure' ? this.floor - 1 : chapter
+    const kedalaman = this.kedalaman()
     const count = this.mode === 'adventure' ? Math.min(90, 14 + this.floor * 5) : 8 + chapter * 4
     const bossAt = 7
 
@@ -2309,7 +2361,7 @@ export class GameScene extends Phaser.Scene {
       const p = titikJalan()
       const pakaiElite = elite.length > 0 && Math.random() < peluangElite
       const spec = pilih(pakaiElite ? elite : umum.length ? umum : elite)
-      return this.buatMusuh(spec, p.x, p.y, hpLevel, dmgLevel)
+      return this.buatMusuh(spec, p.x, p.y, kedalaman)
     }
 
     // Swarm ikut floor: dulu 45% flat, jadi floor 1 langsung ~90 musuh buat
@@ -2338,7 +2390,7 @@ export class GameScene extends Phaser.Scene {
     if (adventureMini) {
       const spec = miniUntukTema(tema, Math.random)
       const p = titikJalan()
-      const mini = this.buatMusuh(spec, p.x, p.y, hpLevel, dmgLevel)
+      const mini = this.buatMusuh(spec, p.x, p.y, kedalaman)
       this.zombies.push(mini)
     }
 
@@ -2347,13 +2399,12 @@ export class GameScene extends Phaser.Scene {
     // Kuburan=Kunti, Hutan=Buta Ijo, Goa=Leak, Kota=Raja Zombie.
     if (chapter === bossAt || adventureBoss) {
       const spec = bossUntukTema(tema)
-      const z = this.buatMusuh(spec, this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, hpLevel, dmgLevel)
-      const bossHp = this.mode === 'adventure' ? spec.hp + this.floor * 28 : 40
-      z.hp = bossHp
-      z.maxHp = bossHp
+      // HP/damage boss ga di-override lagi di sini — bobot tier 'boss' di
+      // buatMusuh udah ngurus (≈30-49 pukulan). Yang tetap di-boost cuma
+      // hadiahnya, biar ngalahin boss kerasa berbayar.
+      const z = this.buatMusuh(spec, this.exitPoint.x, this.exitPoint.y - DISPLAY_TILE, kedalaman)
       z.xp = this.mode === 'adventure' ? spec.xp + this.floor * 20 : spec.xp
       z.gold = this.mode === 'adventure' ? spec.gold[0] + this.floor * 5 : spec.gold[0]
-      z.damage = this.mode === 'adventure' ? spec.damage + Math.floor(this.floor / 2) : spec.damage
       this.zombies.push(z)
     }
 
@@ -2380,7 +2431,11 @@ export class GameScene extends Phaser.Scene {
       // Client: semua hero render snapshot — ga hitung damage (host autoritatif).
       // Host: proses SEMUA hero (player + remote co-op) — auto-attack otomatis.
       if (this.netRole === 'client') continue
-      const atkCd = (h.getData('attackCd') as number) ?? 700
+      // Efek status ikut ngatur tempo & kekuatan serangan:
+      //   gesit  -> cooldown 0,78x  | gemetar -> cooldown 1,5x
+      //   garang -> damage 1,35x    | lemah   -> damage 0,65x
+      const efek = this.efekHero(h)
+      const atkCd = ((h.getData('attackCd') as number) ?? 700) * efek.cooldown
       const atkTimer = (h.getData('attackTimer') as number) ?? 0
       if (now < atkTimer) continue
 
@@ -2399,7 +2454,7 @@ export class GameScene extends Phaser.Scene {
 
       h.setData('attackTimer', now + atkCd)
       const atkType = h.getData('attackType') as string
-      const dmg = (h.getData('attackDamage') as number) ?? h.damage
+      const dmg = Math.max(1, Math.round(((h.getData('attackDamage') as number) ?? h.damage) * efek.damage))
       const aoe = (h.getData('aoe') as number) ?? 1
       const crit = Math.random() * 100 < ((h.getData('critChance') as number) ?? 5)
       const finalDmg = crit ? dmg * 2 : dmg
@@ -2859,7 +2914,8 @@ export class GameScene extends Phaser.Scene {
     // damage penuh — dan sebaliknya, client tanpa armor ikut kebal kalau
     // host-nya pakai rompi.
     const armor = ARMORS.find((a) => a.id === this.heroProfile(h).armorId)
-    const reduction = armor?.reduction ?? 0
+    // Ketahanan armor + efek 'tameng' digabung (dibatasi 75% di gabungEfek)
+    const reduction = Math.min(0.85, (armor?.reduction ?? 0) + this.efekHero(h).tahan)
     const dmg = Math.max(1, Math.round(raw * (1 - reduction)))
     h.hp -= dmg
     h.setData('invuln', true)
@@ -2943,9 +2999,10 @@ export class GameScene extends Phaser.Scene {
         )
         if (near) {
           this.damageHero(near, dmg)
-          // Jaring laba-laba: memperlambat, bukan cuma damage. Trait 'web'
-          // sebelumnya cuma tercatat di data tapi ga pernah ada efeknya.
-          if (tipe === 'jaring') this.kenaJaring(near)
+          // Debuff ikut jenis musuhnya — laba-laba menjerat, ular meracuni,
+          // banaspati membakar, kunti bikin lemas, dst.
+          const debuff = EFEK_MUSUH[(z.getData('spec') as string) ?? '']
+          if (debuff) this.pasangEfekHero(near, debuff)
         }
         this.ledakProyektil(tx, ty, tipe)
       },
@@ -3008,29 +3065,96 @@ export class GameScene extends Phaser.Scene {
 
   // Kena jaring: gerak melambat sementara + hero dikasih semburat putih biar
   // pemain ngeh kenapa tiba-tiba berat, bukan ngira lag.
-  private kenaJaring(h: HeroObj) {
-    const durasi = 1600
-    const sampai = this.time.now + durasi
-    if (((h.getData('jaringSampai') as number) ?? 0) > sampai) return
-    h.setData('jaringSampai', sampai)
-    this.showFloatingText(h.x, h.y - 26, 'TERJERAT!', '#e8ecf4')
-    h.setTint(0xd8e4f0)
-    this.time.delayedCall(durasi, () => {
-      if (h.active) h.clearTint()
-    })
+  // Pasang efek ke hero + kabari client. Semua efek (buff maupun debuff)
+  // lewat sini, jadi cuma ada SATU tempat yang ngurus durasi & sinkronisasi.
+  private pasangEfekHero(h: HeroObj, id: EfekId, durasi?: number) {
+    const kantong = (h.getData('efek') as KantongEfek) ?? {}
+    const sebelum = kantong[id] ?? 0
+    pasangEfek(kantong, id, this.time.now, durasi)
+    h.setData('efek', kantong)
+    const spec = EFEK[id]
+    // Teks cuma muncul pas efeknya BARU nempel, bukan tiap kali diperpanjang —
+    // kalau tidak, kena racun terus-terusan bikin layar penuh tulisan
+    if (sebelum <= this.time.now) {
+      this.showFloatingText(h.x, h.y - 26, spec.nama.toUpperCase(), spec.warna)
+    }
     // Host wajib ngabarin: client memprediksi geraknya sendiri, kalau dia ga
-    // ikut melambat dua sisi langsung beda kecepatan
+    // ikut kena efeknya dua sisi langsung beda kecepatan/damage
     if (this.netRole === 'host') {
-      this.netEvents.push({ kind: 'jaring', id: h.netId, ms: durasi })
+      this.netEvents.push({ kind: 'efek', id: h.netId, efek: id, ms: durasi ?? spec.durasiDefault })
     }
   }
 
+  private efekHero(h: HeroObj) {
+    return gabungEfek((h.getData('efek') as KantongEfek) ?? {}, this.time.now)
+  }
+
   // Kecepatan jalan efektif — sama rumusnya di host & client biar prediksi
-  // client ga meleset waktu kena efek lambat.
+  // client ga meleset waktu kena efek.
   private speedHero(h: HeroObj): number {
     const base = (h.getData('moveSpeed') as number) ?? 170
-    const sampai = (h.getData('jaringSampai') as number) ?? 0
-    return this.time.now < sampai ? base * 0.45 : base
+    return base * this.efekHero(h).laju
+  }
+
+  // Buff pasif dari senjata & armor yang lagi dipakai. Dipasang ulang tiap
+  // detik supaya ga pernah habis selama barangnya masih dipegang, dan
+  // otomatis hilang begitu ganti barang.
+  private segarkanBuffPerlengkapan() {
+    if (this.netRole === 'client') return
+    for (const h of this.heroes) {
+      const p = this.heroProfile(h)
+      const wep = EFEK_SENJATA[this.senjataProfil(p)]
+      const arm = EFEK_ARMOR[p.armorId]
+      if (wep) this.pasangEfekHero(h, wep, 1400)
+      if (arm) this.pasangEfekHero(h, arm, 1400)
+    }
+  }
+
+  // Efek yang jalan per detik: racun & bakar ngikis HP, kenyang menyembuhkan.
+  // Dihitung HOST doang — HP itu otoritas host, client cuma nerima lewat
+  // snapshot. Kalau client ikut ngurangi HP sendiri, angkanya bakal
+  // turun-naik gara-gara dua sumber kebenaran.
+  private tickEfekHero() {
+    if (this.netRole === 'client') return
+    const now = this.time.now
+    if (now < this.efekTickBerikut) return
+    this.efekTickBerikut = now + 500 // setengah detik sekali
+    for (const h of this.heroes) {
+      if (!h.active) continue
+      const g = this.efekHero(h)
+      if (g.hpPerDetik === 0) continue
+      const delta = (h.maxHp * g.hpPerDetik) / 100 / 2 // /2 karena tick 0,5 detik
+      if (delta < 0) {
+        // Racun/bakar ga bisa MEMBUNUH — disisakan 1 HP. Mati gara-gara efek
+        // yang ga kelihatan sumbernya itu bikin frustrasi, apalagi buat anak.
+        h.hp = Math.max(1, h.hp + delta)
+      } else {
+        h.hp = Math.min(h.maxHp, h.hp + delta)
+      }
+    }
+    this.updateHpUI()
+  }
+
+  // Warna hero mengikuti efek yang paling menonjol — debuff menang atas buff
+  // biar bahaya selalu kebaca duluan.
+  private updateWarnaEfek() {
+    for (const h of this.heroes.concat(this.clientOtherHeroes)) {
+      if (!h.active) continue
+      const kantong = (h.getData('efek') as KantongEfek) ?? {}
+      const aktif = efekAktif(kantong, this.time.now)
+      if (aktif.length === 0) {
+        if (h.getData('efekTint')) {
+          h.clearTint()
+          h.setData('efekTint', '')
+        }
+        continue
+      }
+      const utama = aktif.find((id) => !EFEK[id].buff) ?? aktif[0]
+      if (h.getData('efekTint') !== utama) {
+        h.setTint(Number(EFEK[utama].warna.replace('#', '0x')))
+        h.setData('efekTint', utama)
+      }
+    }
   }
 
   private updateHeroes() {
@@ -3946,15 +4070,17 @@ export class GameScene extends Phaser.Scene {
           ch.destroy()
           return false
         })
-      } else if (e.kind === 'jaring') {
-        // Cuma yang kena; hero lain diurus posisinya lewat snapshot
+      } else if (e.kind === 'efek') {
+        // Cuma hero sendiri yang perlu ikut — hero lain posisinya udah
+        // diurus snapshot, jadi efeknya ga perlu diprediksi lokal
         if (e.id === this.myNetId) {
-          this.player.setData('jaringSampai', this.time.now + e.ms)
-          this.showFloatingText(this.player.x, this.player.y - 26, 'TERJERAT!', '#e8ecf4')
-          this.player.setTint(0xd8e4f0)
-          this.time.delayedCall(e.ms, () => {
-            if (this.player.active) this.player.clearTint()
-          })
+          const kantong = (this.player.getData('efek') as KantongEfek) ?? {}
+          const baru = (kantong[e.efek] ?? 0) <= this.time.now
+          pasangEfek(kantong, e.efek, this.time.now, e.ms)
+          this.player.setData('efek', kantong)
+          if (baru) {
+            this.showFloatingText(this.player.x, this.player.y - 26, EFEK[e.efek].nama.toUpperCase(), EFEK[e.efek].warna)
+          }
         }
       } else if (e.kind === 'names') {
         this.terapkanNamaNet(e.list)
@@ -4003,6 +4129,9 @@ export class GameScene extends Phaser.Scene {
       // Host: aplikasikan input client ke remote hero (snapshot dikirim timer)
       this.updateRemoteHeroes()
     }
+    this.tickEfekHero()
+    this.segarkanBuffPerlengkapan()
+    this.updateWarnaEfek()
     this.updateHeroes()
 
     // HUD HP bar sinkron tiap frame

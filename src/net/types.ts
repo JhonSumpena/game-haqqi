@@ -3,6 +3,7 @@
 // CLIENT: kirim input, render snapshot, ga hitung gameplay.
 
 import { ENEMIES } from '../enemies_data'
+import type { EfekId } from '../effects'
 
 export type NetRole = 'host' | 'client'
 
@@ -71,11 +72,11 @@ export type NetEvent =
   // yang join), bukan tiap snapshot — client butuh ini buat label di atas
   // hero, dan snapshot cuma bawa heroId yang bisa kembar antar pemain.
   | { kind: 'names'; list: [number, string][] }
-  // Hero kena jaring laba-laba -> melambat sampai `ms` milidetik ke depan.
-  // WAJIB dikirim: efek lambat dihitung host, tapi client memprediksi
-  // geraknya sendiri. Kalau client ga ikut melambat, dua sisi langsung
-  // beda kecepatan dan hero-nya balik kerasa "ketahan".
-  | { kind: 'jaring'; id: number; ms: number }
+  // Hero kena efek status (buff maupun debuff) selama `ms` milidetik.
+  // WAJIB dikirim: efeknya dihitung host, tapi client memprediksi geraknya
+  // sendiri. Kalau client ga ikut melambat/menguat, dua sisi langsung beda
+  // kecepatan dan hero-nya balik kerasa "ketahan".
+  | { kind: 'efek'; id: number; efek: EfekId; ms: number }
 
 export type NetMsg =
   // client -> host

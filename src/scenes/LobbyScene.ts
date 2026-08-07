@@ -255,6 +255,9 @@ export class LobbyScene extends Phaser.Scene {
       // lewat scene.restart() (itu gunanya), jadi harus di-reset di sini —
       // kalau tidak, mabar berikutnya nyambung ke floor ronde sebelumnya.
       this.registry.set('netFloor', 1)
+      // Buang penanda ronde -> GameScene nge-reset level/gold/stat ke nol.
+      // Tanpa ini, keluar room lalu join room baru bikin level & gold kebawa.
+      this.registry.remove('netLanjut')
       this.simpanPilihan()
       this.serahTerima = true
       this.scene.start('Game')
@@ -376,6 +379,7 @@ export class LobbyScene extends Phaser.Scene {
         // Mulai dari floor 1; kalau host udah lebih dalam, snapshot pertama
         // yang bakal narik client ke floor host (lihat syncClientHeroes).
         this.registry.set('netFloor', 1)
+        this.registry.remove('netLanjut')
         this.simpanPilihan()
         this.serahTerima = true
         this.scene.start('Game')
@@ -475,36 +479,36 @@ export class LobbyScene extends Phaser.Scene {
   // GameScene bikin hero lokal dari save (adventureHero/jobId), BUKAN dari
   // profil yang dikirim ke host. Jadi pilihan lobby harus diturunkan ke save
   // dulu — kalau tidak, pemain milih Shaka tapi yang muncul tetap Haqi.
+  // Cuma turunin PILIHAN (hero & job) ke save — progres ronde mabar sengaja
+  // ga disimpan. Dulu di sini `mode` & `floor` ikut ditulis, jadi save
+  // adventure solo ketimpa tiap kali buka lobby.
   private simpanPilihan() {
     const save = loadSave()
+    if (!save) return
     saveGame({
-      chapter: save?.chapter ?? 0,
-      weaponId: save?.weaponId ?? 'stick',
-      hp: save?.hp ?? 5,
-      unlockedHeroes: save?.unlockedHeroes ?? ['haqi'],
       ...save,
-      mode: 'adventure',
-      // Co-op WAJIB mulai floor 1. Kalau host kebawa floor 0 dari save lama,
-      // client (yang dipaksa floor 1) bakal lihat floor beda dan restart terus.
-      floor: 1,
-      adventureHero: this.pilihHero || save?.adventureHero || 'haqi',
-      jobId: this.pilihJob || save?.jobId || 'fighter',
+      adventureHero: this.pilihHero || save.adventureHero || 'haqi',
+      jobId: this.pilihJob || save.jobId || 'fighter',
     })
   }
 
+  // Profil awal mabar — SELALU dari nol.
+  //
+  // Yang dibawa dari save cuma PILIHAN (hero, job, kosmetik); level, stat,
+  // senjata, dan armor sengaja direset. Kalau ikut save, pemain yang solo-nya
+  // udah level 40 langsung masuk mabar dengan hero overpower — dan host bakal
+  // bikin hero dia pakai angka itu juga, jadi ga adil buat yang lain.
   private buildProfile(name: string): PlayerProfile {
     const save = loadSave()
-    // Pilihan dari panel lobby menang; save cuma jadi nilai awal
-    const heroId = this.pilihHero || save?.adventureHero || 'haqi'
     return {
       name,
-      heroId,
+      heroId: this.pilihHero || save?.adventureHero || 'haqi',
       jobId: this.pilihJob || save?.jobId || 'fighter',
-      weaponId: save?.weaponId ?? 'stick',
-      armorId: save?.armorId ?? 'none',
+      weaponId: 'stick',
+      armorId: 'none',
       cosmeticId: save?.cosmeticId ?? 'none',
-      level: save?.level ?? 1,
-      stats: save?.stats ?? { str: 0, agi: 0, luck: 0, vit: 0 },
+      level: 1,
+      stats: { str: 0, agi: 0, luck: 0, vit: 0 },
     }
   }
 
