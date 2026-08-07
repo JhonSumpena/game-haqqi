@@ -156,24 +156,65 @@ body {
   white-space: nowrap;
 }
 
-#shop-close {
-  margin-top: 14px;
-  width: 100%;
-  padding: 12px;
-  background: #e74c3c;
-  border: none;
-  border-radius: 10px;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 700;
-  font-family: 'Pixelify Sans', sans-serif;
-  cursor: pointer;
-  transition: transform 0.1s ease, background 0.15s ease;
+/* ===== Kepala panel: judul + tombol tutup di pojok kanan atas =====
+   Dulu tombol TUTUP ada di paling BAWAH kotak. Di toko yang itemnya makin
+   banyak, pemain harus scroll dulu cuma buat nutup — dan itu fatal kalau
+   lagi ada musuh deket. Sekarang kepalanya sticky, jadi tombol X selalu
+   kelihatan berapa pun kontennya di-scroll. */
+.panel-head {
+  position: sticky;
+  top: -20px;
+  margin: -20px -20px 10px;
+  padding: 16px 18px 10px;
+  background: #14142a;
+  border-radius: 14px 14px 0 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 2;
 }
 
-#shop-close:hover {
-  background: #c0392b;
-  transform: scale(0.98);
+.panel-head h2 {
+  margin: 0;
+  color: #ffd93d;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.panel-sub {
+  margin-top: 4px;
+  color: #9a9ab0;
+  font-size: 14px;
+}
+
+.panel-close {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(231, 76, 60, 0.18);
+  border: 2px solid rgba(231, 76, 60, 0.55);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease;
+  /* Target sentuh minimal di HP — jempol ga meleset */
+  -webkit-tap-highlight-color: transparent;
+}
+
+.panel-close:hover,
+.panel-close:active {
+  background: rgba(231, 76, 60, 0.45);
+  transform: scale(0.94);
+}
+
+.panel-hint {
+  margin-top: 12px;
+  text-align: center;
+  color: #666681;
+  font-size: 12px;
 }
 
 /* ===== Stats Panel (alokasi stat point) ===== */

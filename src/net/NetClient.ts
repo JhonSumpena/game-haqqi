@@ -33,6 +33,10 @@ interface JejakInput {
 // musuh digambar lebih dekat ke posisi aslinya di host.
 const RENDER_DELAY_MS = 105
 
+// Batas ekstrapolasi waktu buffer kehabisan (paket telat). 2 tick snapshot;
+// lebih dari ini gerakannya jadi tebakan liar dan kelihatan meluncur.
+const EXTRAPOLATE_MAX_MS = 100
+
 export class NetClient {
   private peer: Peer | null = null
   private conn: DataConnection | null = null
@@ -362,10 +366,29 @@ export class NetClient {
       }
     }
     if (!b || a === b) {
-      // ga ada pasangan — pakai yang terbaru aja
-      const last = this.buffer[this.buffer.length - 1]
-      this.latestHeroes = last.heroes
-      this.latestZombies = last.zombies
+      // Buffer kehabisan — paket berikutnya telat. Dulu di sini langsung
+      // dipakai snapshot terbaru apa adanya: semua musuh BEKU di tempat,
+      // lalu LOMPAT begitu paket telat itu nyampe. Pola beku-lompat itu yang
+      // paling kebaca sebagai "ga smooth", bahkan pas jaringannya sehat —
+      // cukup satu paket telat sekali-sekali.
+      //
+      // Sekarang gerakannya diteruskan (ekstrapolasi) dari dua snapshot
+      // terakhir, dibatasi EXTRAPOLATE_MAX_MS. Batasnya penting: kalau musuh
+      // sebetulnya sudah berhenti, ekstrapolasi kelamaan bikin dia meluncur
+      // jauh lalu ditarik balik — obatnya malah lebih parah dari penyakitnya.
+      const n = this.buffer.length
+      const last = this.buffer[n - 1]
+      const prev = n >= 2 ? this.buffer[n - 2] : null
+      const maju = target - last.receivedAt
+      if (!prev || maju <= 0 || maju > EXTRAPOLATE_MAX_MS) {
+        this.latestHeroes = last.heroes
+        this.latestZombies = last.zombies
+        return { heroes: this.latestHeroes, zombies: this.latestZombies }
+      }
+      const dt = Math.max(1, last.receivedAt - prev.receivedAt)
+      const k = maju / dt
+      this.latestHeroes = lerpHeroes(prev.heroes, last.heroes, 1 + k)
+      this.latestZombies = lerpZombies(prev.zombies, last.zombies, 1 + k)
       return { heroes: this.latestHeroes, zombies: this.latestZombies }
     }
     const t = Math.max(0, Math.min(1, (target - a.receivedAt) / Math.max(1, b.receivedAt - a.receivedAt)))
@@ -431,6 +454,8 @@ export function hostPeerIdFromCode(code: string): string {
 
 
 // interpolasi linear antar 2 snapshot
+// t > 1 = ekstrapolasi (nerusin gerakan). HP sengaja TIDAK diekstrapolasi —
+// nebak darah musuh bikin bar-nya turun-naik sendiri.
 function lerpHeroes(a: HeroNetState[], b: HeroNetState[], t: number): HeroNetState[] {
   return b.map((hb) => {
     const ha = a.find((h) => h.id === hb.id)
@@ -439,7 +464,7 @@ function lerpHeroes(a: HeroNetState[], b: HeroNetState[], t: number): HeroNetSta
       ...hb,
       x: ha.x + (hb.x - ha.x) * t,
       y: ha.y + (hb.y - ha.y) * t,
-      hp: ha.hp + (hb.hp - ha.hp) * t,
+      hp: hb.hp,
       maxHp: hb.maxHp,
       lastDir: hb.lastDir,
       moving: hb.moving,
@@ -455,7 +480,7 @@ function lerpZombies(a: ZombieNetState[], b: ZombieNetState[], t: number): Zombi
       ...zb,
       x: za.x + (zb.x - za.x) * t,
       y: za.y + (zb.y - za.y) * t,
-      hp: za.hp + (zb.hp - za.hp) * t,
+      hp: zb.hp,
     }
   })
 }

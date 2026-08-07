@@ -118,47 +118,81 @@ export function generateAdventureMap(floor: number): GeneratedMap {
     }
   }
 
-  // Labels — street names di koridor horizontal/vertikal panjang
+  // Labels — nama jalan di koridor panjang.
+  //
+  // BUG lama: loop-nya jalan per BARIS. Koridor di sini lebar 4-10 tile,
+  // jadi satu jalan yang sama menghasilkan satu label per baris — 7 nama
+  // ditumpuk di titik yang praktis sama. Itu yang bikin "di 1 jalan bisa
+  // ada 3 nama jalan atau lebih".
+  //
+  // Sekarang: begitu satu run dikasih nama, seluruh lebar koridornya
+  // ditandai terpakai, plus ada jarak minimum antar label.
   const labels: MapLabel[] = []
   const streetNames = [...CIRACAS_STREETS].sort(() => rand() - 0.5)
   let nameIdx = 0
-  // Horizontal roads
+  const dipakai: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false))
+  const JARAK_MIN = 10 // tile — kira-kira 2 layar teks, cukup buat ga tabrakan
+
+  const bolehTaruh = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= cols || y >= rows) return false
+    if (dipakai[y][x]) return false
+    return labels.every((l) => Math.abs(l.x - x) + Math.abs(l.y - y) >= JARAK_MIN)
+  }
+  const tandai = (x0: number, x1: number, y0: number, y1: number) => {
+    for (let y = Math.max(0, y0); y <= Math.min(rows - 1, y1); y++) {
+      for (let x = Math.max(0, x0); x <= Math.min(cols - 1, x1); x++) dipakai[y][x] = true
+    }
+  }
+
+  // Koridor horizontal
   for (let ry = 2; ry < rows - 2; ry++) {
     let run = 0
     let start = 0
+    const tutupRun = () => {
+      if (run >= 8 && nameIdx < streetNames.length) {
+        const cx = start + Math.floor(run / 2)
+        if (bolehTaruh(cx, ry)) {
+          labels.push({ x: cx, y: ry, text: streetNames[nameIdx++] })
+          // Tandai seluruh lebar koridor, bukan cuma barisnya
+          tandai(start, start + run - 1, ry - 5, ry + 5)
+        }
+      }
+      run = 0
+    }
     for (let rx = 0; rx < cols; rx++) {
       if (grid[ry][rx] === 1) {
         if (run === 0) start = rx
         run++
-      } else if (run >= 8 && nameIdx < streetNames.length) {
-        labels.push({ x: start + Math.floor(run / 2), y: ry, text: streetNames[nameIdx++] })
-        run = 0
       } else {
-        run = 0
+        tutupRun()
       }
     }
-    if (run >= 8 && nameIdx < streetNames.length) {
-      labels.push({ x: start + Math.floor(run / 2), y: ry, text: streetNames[nameIdx++] })
-    }
+    tutupRun()
   }
-  // Vertical roads (kalo masih ada nama)
+
+  // Koridor vertikal (kalau masih ada nama sisa)
   for (let rx = 2; rx < cols - 2 && nameIdx < streetNames.length; rx++) {
     let run = 0
     let start = 0
+    const tutupRun = () => {
+      if (run >= 8 && nameIdx < streetNames.length) {
+        const cy = start + Math.floor(run / 2)
+        if (bolehTaruh(rx, cy)) {
+          labels.push({ x: rx, y: cy, text: streetNames[nameIdx++] })
+          tandai(rx - 5, rx + 5, start, start + run - 1)
+        }
+      }
+      run = 0
+    }
     for (let ry = 0; ry < rows; ry++) {
       if (grid[ry][rx] === 1) {
         if (run === 0) start = ry
         run++
-      } else if (run >= 8) {
-        labels.push({ x: rx, y: start + Math.floor(run / 2), text: streetNames[nameIdx++] })
-        run = 0
       } else {
-        run = 0
+        tutupRun()
       }
     }
-    if (run >= 8) {
-      labels.push({ x: rx, y: start + Math.floor(run / 2), text: streetNames[nameIdx++] })
-    }
+    tutupRun()
   }
 
   // SPAWN — room pertama (kiri atas), EXIT — room terjauh (Manhattan)

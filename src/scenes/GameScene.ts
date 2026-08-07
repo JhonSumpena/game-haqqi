@@ -824,8 +824,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Label nama jalan asli (Jalan SMP 258, Gang Cempaka, dll)
+    // Jaring pengaman anti-tabrakan label. Akar masalahnya udah dibenerin di
+    // generator (dulu satu jalan dapat satu label PER BARIS), tapi map story
+    // punya daftar label statis yang ga lewat generator — dan dua jalan yang
+    // beneran deket tetap bisa numpuk. Di sini label yang kotak teksnya
+    // nabrak label lain langsung dilewat.
+    const kotakTerpakai: Phaser.Geom.Rectangle[] = []
     this.mapLabels.forEach((l) => {
-      this.add
+      const t = this.add
         .text(l.x * DISPLAY_TILE + DISPLAY_TILE / 2, l.y * DISPLAY_TILE + DISPLAY_TILE / 2, l.text, {
           fontFamily: '"Pixelify Sans", sans-serif',
           fontSize: '11px',
@@ -836,6 +842,13 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
         .setDepth(4)
         .setAlpha(0.9)
+      // Margin 6px biar ga cuma "ga nabrak" tapi juga ga mepet
+      const kotak = new Phaser.Geom.Rectangle(t.x - t.width / 2 - 6, t.y - t.height / 2 - 3, t.width + 12, t.height + 6)
+      if (kotakTerpakai.some((k) => Phaser.Geom.Intersects.RectangleToRectangle(k, kotak))) {
+        t.destroy()
+        return
+      }
+      kotakTerpakai.push(kotak)
     })
 
     // Spawn & exit dari OSM: rumah Haqi di Gang Garuda, exit ke arah Jalan SMP 258
@@ -1461,56 +1474,108 @@ export class GameScene extends Phaser.Scene {
       display: flex; align-items: center; justify-content: center;
       background: rgba(0,0,0,0.7);
     `
-    const gold = this.gold
-    const save = this.buildSave()
-    // Shop AI — item ikut level hero: filter minLevel + harga food scaled
-    const items = getShopItems(this.level)
-    const rows = items.map((it) => {
-      const owned = isOwned(it, save)
-      const afford = canAfford(it, gold)
-      const disabled = owned || !afford
-      const lockTag = !owned && (it.minLevel ?? 0) > this.level ? `<small style="color:#ffd93d">Lv.${it.minLevel}+</small>` : ''
-      // Senjata & armor pakai SPRITE aslinya (bedanya paling kebaca di sana);
-      // makanan & kosmetik pakai ikon pixel. Ga ada emoji lagi.
-      const texKey =
-        it.type === 'weapon' ? weaponIconKey(it.value) : it.type === 'armor' ? armorIconKey(it.value) : null
-      const texUrl = texKey ? this.textureDataUrl(texKey) : null
-      const iconHtml = texUrl
-        ? `<img class="shop-icon" src="${texUrl}" alt="" />`
-        : iconImg(this, it.type === 'food' ? 'food' : 'shirt', 30)
-      return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
-        ${iconHtml}
-        <span class="shop-info"><b>${it.name}</b> ${lockTag}<br/><small>${it.desc}</small></span>
-        <span class="shop-price">${owned ? `${iconImg(this, 'check', 15)} DIMILIKI` : `${iconImg(this, 'coin', 15)} ${it.price}`}</span>
-      </div>`
-    }).join('')
-    panel.innerHTML = `
-      <div id="shop-box">
-        <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">🛒 Toko Bang Ape</h2>
-        <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Level ${this.level} • 💰 ${gold}</div>
-        ${rows}
-        <button id="shop-close">TUTUP</button>
-      </div>
-    `
-    document.body.appendChild(panel)
 
-    panel.querySelectorAll('.shop-row').forEach((row) => {
-      row.addEventListener('click', () => {
-        const id = row.getAttribute('data-id')!
-        const item = items.find((i) => i.id === id)
-        if (!item) return
-        const res = buyItem(item, this.buildSave())
-        if (!res.ok) {
-          this.sound.play('error')
-          return
-        }
-        // Apply hasil beli
-        this.applyBuy(item, res.save)
-        this.sound.play('pickup')
-        this.closeShop()
+    // Digambar ulang tiap kali beli, BUKAN ditutup.
+    // Dulu sekali beli panelnya langsung nutup — dan karena `shopNear`
+    // ngunci reopen selama pemain masih di radius NPC, mau beli 3 makanan
+    // berarti jalan menjauh lalu balik lagi tiga kali.
+    const render = () => {
+      const gold = this.gold
+      const save = this.buildSave()
+      // Shop AI — item ikut level hero: filter minLevel + harga food scaled
+      const items = getShopItems(this.level)
+      const rows = items.map((it) => {
+        const owned = isOwned(it, save)
+        const afford = canAfford(it, gold)
+        const disabled = owned || !afford
+        const lockTag = !owned && (it.minLevel ?? 0) > this.level ? `<small style="color:#ffd93d">Lv.${it.minLevel}+</small>` : ''
+        // Senjata & armor pakai SPRITE aslinya (bedanya paling kebaca di sana);
+        // makanan & kosmetik pakai ikon pixel. Ga ada emoji lagi.
+        const texKey =
+          it.type === 'weapon' ? weaponIconKey(it.value) : it.type === 'armor' ? armorIconKey(it.value) : null
+        const texUrl = texKey ? this.textureDataUrl(texKey) : null
+        const iconHtml = texUrl
+          ? `<img class="shop-icon" src="${texUrl}" alt="" />`
+          : iconImg(this, it.type === 'food' ? 'food' : 'shirt', 30)
+        return `<div class="shop-row" data-id="${it.id}" ${disabled ? 'style="opacity:0.55"' : ''}>
+          ${iconHtml}
+          <span class="shop-info"><b>${it.name}</b> ${lockTag}<br/><small>${it.desc}</small></span>
+          <span class="shop-price">${owned ? `${iconImg(this, 'check', 15)} DIMILIKI` : `${iconImg(this, 'coin', 15)} ${it.price}`}</span>
+        </div>`
+      }).join('')
+      panel.innerHTML = `
+        <div id="shop-box">
+          ${this.kepalaPanel('cart', 'Toko Bang Ape', `Level ${this.level} • ${iconImg(this, 'coin', 14)} ${gold}`)}
+          ${rows}
+          <div class="panel-hint">Klik di luar kotak atau tekan Esc buat nutup</div>
+        </div>
+      `
+      this.pasangTutupPanel(panel, () => this.closeShop())
+
+      panel.querySelectorAll('.shop-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          const id = row.getAttribute('data-id')!
+          const item = items.find((i) => i.id === id)
+          if (!item) return
+          const res = buyItem(item, this.buildSave())
+          if (!res.ok) {
+            this.sound.play('error')
+            return
+          }
+          this.applyBuy(item, res.save)
+          this.sound.play('pickup')
+          // Posisi scroll dipertahankan — kalau reset ke atas, pemain kehilangan
+          // tempatnya tiap kali beli
+          const kotak = panel.querySelector('#shop-box')
+          const scroll = kotak ? kotak.scrollTop : 0
+          render()
+          const kotakBaru = panel.querySelector('#shop-box')
+          if (kotakBaru) kotakBaru.scrollTop = scroll
+        })
       })
+    }
+
+    render()
+    document.body.appendChild(panel)
+  }
+
+  // Kepala panel: judul + tombol tutup di POJOK KANAN ATAS (sticky).
+  // Dulu tombol TUTUP ada di paling bawah kotak — di toko yang itemnya
+  // makin banyak, pemain mesti scroll dulu cuma buat nutup, dan itu bikin
+  // repot kalau lagi ada musuh deket.
+  private kepalaPanel(ikon: string, judul: string, sub: string): string {
+    return `
+      <div class="panel-head">
+        <div>
+          <h2>${iconImg(this, ikon, 20)} ${judul}</h2>
+          <div class="panel-sub">${sub}</div>
+        </div>
+        <button class="panel-close" aria-label="Tutup">${iconImg(this, 'cross', 16)}</button>
+      </div>`
+  }
+
+  // Tiga cara nutup panel: tombol X, klik di area gelap luar kotak, dan Esc.
+  // Dipanggil ulang tiap render (panel job/stat menggambar ulang isinya
+  // tiap aksi) — listener luar cuma dipasang sekali lewat penanda dataset.
+  private pasangTutupPanel(panel: HTMLElement, tutup: () => void) {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      window.removeEventListener('keydown', onKey)
+      if (document.body.contains(panel)) tutup()
+    }
+    const tutupBersih = () => {
+      window.removeEventListener('keydown', onKey)
+      tutup()
+    }
+    panel.querySelector('.panel-close')?.addEventListener('click', tutupBersih)
+    if (panel.dataset.tutupTerpasang) return
+    panel.dataset.tutupTerpasang = '1'
+    // target === panel artinya yang diklik area gelapnya, bukan isi kotak.
+    // Jadi klik beli item / alokasi stat ga ikut nutup panel.
+    panel.addEventListener('click', (e) => {
+      if (e.target === panel) tutupBersih()
     })
-    panel.querySelector('#shop-close')!.addEventListener('click', () => this.closeShop())
+    window.addEventListener('keydown', onKey)
   }
 
   private closeShop() {
@@ -1542,12 +1607,12 @@ export class GameScene extends Phaser.Scene {
       ).join('')
       panel.innerHTML = `
         <div id="shop-box">
-          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">🔄 Mang DODO</h2>
-          <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Ganti job — stat bonus beda tiap job</div>
+          ${this.kepalaPanel('refresh', 'Mang DODO', 'Ganti job — stat bonus beda tiap job')}
           ${rows}
-          <button id="shop-close">TUTUP</button>
+          <div class="panel-hint">Klik di luar kotak atau tekan Esc buat nutup</div>
         </div>
       `
+      this.pasangTutupPanel(panel, () => panel.remove())
       panel.querySelectorAll('.shop-row').forEach((row) => {
         row.addEventListener('click', () => {
           const id = row.getAttribute('data-job')!
@@ -1559,7 +1624,6 @@ export class GameScene extends Phaser.Scene {
           render()
         })
       })
-      panel.querySelector('#shop-close')!.addEventListener('click', () => panel.remove())
     }
     render()
     document.body.appendChild(panel)
@@ -1595,12 +1659,12 @@ export class GameScene extends Phaser.Scene {
         .join('')
       panel.innerHTML = `
         <div id="stats-box">
-          <h2 style="margin:0 0 4px;color:#ffd93d;font-size:22px">${iconImg(this, 'star', 20)} Stat ${job.name}</h2>
-          <div style="margin-bottom:12px;color:#9a9ab0;font-size:14px">Level ${this.level} • Poin tersisa: <b style="color:#2ecc71">${this.statPoints}</b></div>
+          ${this.kepalaPanel('star', `Stat ${job.name}`, `Level ${this.level} • Poin tersisa: <b style="color:#2ecc71">${this.statPoints}</b>`)}
           ${rows}
-          <button id="stats-close">TUTUP</button>
+          <div class="panel-hint">Klik di luar kotak atau tekan Esc buat nutup</div>
         </div>
       `
+      this.pasangTutupPanel(panel, () => panel.remove())
       panel.querySelectorAll('.stat-plus').forEach((btn) => {
         btn.addEventListener('click', () => {
           const k = btn.getAttribute('data-stat') as keyof typeof this.stats
@@ -1612,9 +1676,6 @@ export class GameScene extends Phaser.Scene {
           this.persistSave()
           render()
         })
-      })
-      panel.querySelector('#stats-close')!.addEventListener('click', () => {
-        panel.remove()
       })
     }
     render()
@@ -3633,8 +3694,14 @@ export class GameScene extends Phaser.Scene {
     rh.maxHp = s.maxHp
     // Nama pemain kalau daftarnya udah nyampe (bisa nyusul lewat event 'names')
     this.setNamaHero(rh, this.namaNet.get(s.id) ?? '')
-    if (s.id === this.myNetId) this.clientMyHero = rh
-    else this.clientOtherHeroes.push(rh)
+    if (s.id === this.myNetId) {
+      this.clientMyHero = rh
+      // Kalau hero sendiri sampai dibikin ulang di sini, kamera harus
+      // dipindah ke sprite yang baru — kalau tidak dia nempel ke objek mati
+      // dan layar berhenti ngikutin pemain.
+      this.player = rh
+      this.cameras.main.startFollow(rh, true, 0.1, 0.1)
+    } else this.clientOtherHeroes.push(rh)
   }
 
   private cleanupClientHero(o: HeroObj) {
@@ -3804,8 +3871,14 @@ export class GameScene extends Phaser.Scene {
       this.syncClientZombies()
       this.applyClientEvents()
       this.serangVisualClient()
-      // Camera ikut hero sendiri (client) — update di sini biar ga dishake
-      this.cameras.main.centerOn(this.player.x, this.player.y)
+      // Kamera: JANGAN centerOn tiap frame di sini.
+      //
+      // create() udah masang startFollow(player, lerp 0.1) + deadzone 90x70
+      // buat semua peran. centerOn per-frame nimpa dua-duanya: deadzone
+      // hilang (tiap 1px gerakan hero nggeser seluruh layar 1px) dan lerp
+      // hilang (koreksi rekonsiliasi sekecil apa pun langsung jadi getaran
+      // se-layar). Itu sebabnya client kerasa lebih kasar dari host padahal
+      // posisi hero-nya sendiri udah halus.
     } else if (this.netRole === 'host' && this.netHost) {
       // Host: aplikasikan input client ke remote hero (snapshot dikirim timer)
       this.updateRemoteHeroes()

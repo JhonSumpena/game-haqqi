@@ -18,10 +18,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          # Samain dengan Node yang dipakai bikin build lokal (v24). Node 20
+          # udah lewat masa dukungan, dan runner juga bakal maksa action-nya
+          # jalan di Node 24.
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run build
