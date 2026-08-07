@@ -16,6 +16,7 @@ import { submitScore, computeScore, getPlayerName } from '../leaderboard'
 import { ensureHeroAtlas, FRAME as HERO_FRAME } from '../art/hero_hd'
 import { weaponTextureKey, weaponIconKey, armorIconKey, WEAPON_TRAIL } from '../art/weapons'
 import { iconImg, iconKey, ICON } from '../art/icons'
+import { PROJ_INFO, projKey, type TipeProyektil } from '../art/projectiles'
 import { NetHost } from '../net/NetHost'
 import { NetClient } from '../net/NetClient'
 import type { HeroNetState, ZombieNetState, NetEvent, PlayerProfile } from '../net/types'
@@ -2887,16 +2888,43 @@ export class GameScene extends Phaser.Scene {
 
   // Projectile musuh ranged (Kunti/Kuyang) — bolt melayang ke arah hero
   private fireEnemyBolt(z: ZombieObj, target: HeroObj, dmg: number) {
-    const bolt = this.add.circle(z.x, z.y, 5, 0xffffff, 0.95).setDepth(6)
-    bolt.setStrokeStyle(2, 0x000000, 0.6)
-    // Lambat + mengarah ke hero saat ditembak — gampang dihindari (sidestep), tapi tetep ancaman
-    const speed = 150
-    const dist = Phaser.Math.Distance.Between(z.x, z.y, target.x, target.y)
-    const dur = Math.max(200, (dist / speed) * 1000)
-    // Snapshot posisi target saat nembak — jangan baca ulang target.x di onComplete
-    // (target = objek hero yang bergerak, bakal selalu jarak 0 dari dirinya sendiri = selalu kena)
+    // Rupa peluru ikut jenis musuhnya. Dulu semuanya add.circle putih polos —
+    // Kunti, Kuyang, Banaspati, Tengkorak, Ular, dan Laba-laba nembak benda
+    // yang persis sama, jadi pemain ga bisa baca ancaman mana yang datang.
+    const spec = ENEMY_BY_KEY[(z.getData('spec') as string) ?? '']
+    const tipe: TipeProyektil = spec?.proyektil ?? 'roh'
+    const info = PROJ_INFO[tipe]
+
     const tx = target.x
     const ty = target.y
+    const sudut = Phaser.Math.Angle.Between(z.x, z.y, tx, ty)
+
+    const bolt = this.add.sprite(z.x, z.y, projKey(tipe)).setDepth(7)
+    bolt.setScale(z.isBoss ? 1.5 : 1)
+    if (info.putar) bolt.setRotation(sudut)
+    // Animasi frame manual — 4 frame diputar selama peluru terbang
+    const anim = this.time.addEvent({
+      delay: 90,
+      loop: true,
+      callback: () => bolt.setFrame((Number(bolt.frame.name) + 1) % 4),
+    })
+
+    // Jejak: titik kecil yang ditinggal di belakang, warnanya ikut jenis
+    const jejak = this.time.addEvent({
+      delay: 55,
+      loop: true,
+      callback: () => {
+        const t = this.add.circle(bolt.x, bolt.y, 3, Number(info.jejak.replace('#', '0x')), 0.55).setDepth(6)
+        this.tweens.add({ targets: t, scale: 0.2, alpha: 0, duration: 320, onComplete: () => t.destroy() })
+      },
+    })
+
+    // Lambat + mengarah ke posisi hero SAAT ditembak — gampang dihindari
+    // (sidestep), tapi tetap ancaman.
+    const speed = 150
+    const dist = Phaser.Math.Distance.Between(z.x, z.y, tx, ty)
+    const dur = Math.max(200, (dist / speed) * 1000)
+
     this.tweens.add({
       targets: bolt,
       x: tx,
@@ -2904,23 +2932,105 @@ export class GameScene extends Phaser.Scene {
       duration: dur,
       ease: 'Linear',
       onComplete: () => {
+        anim.remove()
+        jejak.remove()
         bolt.destroy()
-        // Bolt kena kalo hero masih dekat titik ledak (snapshot posisi nembak)
+        // Kena kalau hero masih dekat titik ledak (snapshot posisi nembak).
+        // Jangan baca ulang target.x di sini — target itu hero yang bergerak,
+        // jaraknya ke dirinya sendiri selalu 0 alias selalu kena.
         const near = this.heroes.find(
           (h) => h.active && Phaser.Math.Distance.Between(tx, ty, h.x, h.y) < DISPLAY_TILE * 0.7
         )
-        if (near) this.damageHero(near, dmg)
-        // Ledakan kecil di titik ledak
-        const boom = this.add.circle(tx, ty, 10, 0xffffff, 0.7).setDepth(6)
-        this.tweens.add({
-          targets: boom,
-          scale: 1.8,
-          alpha: 0,
-          duration: 180,
-          onComplete: () => boom.destroy(),
-        })
+        if (near) {
+          this.damageHero(near, dmg)
+          // Jaring laba-laba: memperlambat, bukan cuma damage. Trait 'web'
+          // sebelumnya cuma tercatat di data tapi ga pernah ada efeknya.
+          if (tipe === 'jaring') this.kenaJaring(near)
+        }
+        this.ledakProyektil(tx, ty, tipe)
       },
     })
+  }
+
+  // Efek ledakan per jenis peluru — bentuk & warnanya beda, biar tiap musuh
+  // ranged punya tanda benturan sendiri.
+  private ledakProyektil(x: number, y: number, tipe: TipeProyektil) {
+    const info = PROJ_INFO[tipe]
+    const warna = Number(info.jejak.replace('#', '0x'))
+    const kilau = Number(info.kilau.replace('#', '0x'))
+
+    // Kilatan inti — semua jenis punya, ukurannya ikut spec
+    const inti = this.add.circle(x, y, info.ledak * 0.5, kilau, 0.85).setDepth(7)
+    this.tweens.add({ targets: inti, scale: 1.9, alpha: 0, duration: 200, onComplete: () => inti.destroy() })
+
+    if (tipe === 'jaring') {
+      // Jaring: benang menyebar radial + sisa jaring nempel sebentar
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4
+        const g = this.add.rectangle(x, y, 2, 2, kilau, 0.9).setDepth(7)
+        this.tweens.add({
+          targets: g,
+          x: x + Math.cos(a) * info.ledak,
+          y: y + Math.sin(a) * info.ledak,
+          alpha: 0,
+          duration: 300,
+          onComplete: () => g.destroy(),
+        })
+      }
+      const sisa = this.add.circle(x, y, info.ledak * 0.8, warna, 0.28).setDepth(4)
+      this.tweens.add({ targets: sisa, alpha: 0, duration: 900, onComplete: () => sisa.destroy() })
+      return
+    }
+
+    // Selain jaring: pecahan menyebar acak. Api & bisa nyisain genangan.
+    const jumlah = tipe === 'tulang' ? 5 : 7
+    for (let i = 0; i < jumlah; i++) {
+      const a = Math.random() * Math.PI * 2
+      const jauh = info.ledak * (0.6 + Math.random() * 0.7)
+      const ukuran = tipe === 'tulang' ? 3 : 4
+      const p = this.add.rectangle(x, y, ukuran, ukuran, i % 2 === 0 ? warna : kilau, 0.9).setDepth(7)
+      p.setRotation(Math.random() * Math.PI)
+      this.tweens.add({
+        targets: p,
+        x: x + Math.cos(a) * jauh,
+        y: y + Math.sin(a) * jauh,
+        alpha: 0,
+        scale: 0.3,
+        duration: 260 + Math.random() * 160,
+        onComplete: () => p.destroy(),
+      })
+    }
+    if (tipe === 'api' || tipe === 'bisa' || tipe === 'darah') {
+      const genangan = this.add.ellipse(x, y + 3, info.ledak * 1.5, info.ledak * 0.7, warna, 0.35).setDepth(4)
+      this.tweens.add({ targets: genangan, alpha: 0, duration: 700, onComplete: () => genangan.destroy() })
+    }
+  }
+
+  // Kena jaring: gerak melambat sementara + hero dikasih semburat putih biar
+  // pemain ngeh kenapa tiba-tiba berat, bukan ngira lag.
+  private kenaJaring(h: HeroObj) {
+    const durasi = 1600
+    const sampai = this.time.now + durasi
+    if (((h.getData('jaringSampai') as number) ?? 0) > sampai) return
+    h.setData('jaringSampai', sampai)
+    this.showFloatingText(h.x, h.y - 26, 'TERJERAT!', '#e8ecf4')
+    h.setTint(0xd8e4f0)
+    this.time.delayedCall(durasi, () => {
+      if (h.active) h.clearTint()
+    })
+    // Host wajib ngabarin: client memprediksi geraknya sendiri, kalau dia ga
+    // ikut melambat dua sisi langsung beda kecepatan
+    if (this.netRole === 'host') {
+      this.netEvents.push({ kind: 'jaring', id: h.netId, ms: durasi })
+    }
+  }
+
+  // Kecepatan jalan efektif — sama rumusnya di host & client biar prediksi
+  // client ga meleset waktu kena efek lambat.
+  private speedHero(h: HeroObj): number {
+    const base = (h.getData('moveSpeed') as number) ?? 170
+    const sampai = (h.getData('jaringSampai') as number) ?? 0
+    return this.time.now < sampai ? base * 0.45 : base
   }
 
   private updateHeroes() {
@@ -2961,7 +3071,7 @@ export class GameScene extends Phaser.Scene {
     // Stop total kalo udah mendekati 0 (anti meluncur keabadian)
     if (Math.abs(this.moveVec.x) < 0.02) this.moveVec.x = 0
     if (Math.abs(this.moveVec.y) < 0.02) this.moveVec.y = 0
-    const speed = (this.player.getData('moveSpeed') as number) ?? 170
+    const speed = this.speedHero(this.player)
 
     // Keyboard input
     let kx = 0
@@ -2988,7 +3098,7 @@ export class GameScene extends Phaser.Scene {
       // relay lebih parah) — itu yang bikin kerasa berat & ga playable.
       // Sekarang digerakkan langsung di sini; posisi host tetap otoritas dan
       // ditarik pelan-pelan di syncClientHeroes (rekonsiliasi).
-      const spd = (this.player.getData('moveSpeed') as number) ?? 170
+      const spd = this.speedHero(this.player)
       this.player.setVelocity(nx * spd, ny * spd)
       const jalan = nx !== 0 || ny !== 0
       if (jalan) {
@@ -3514,7 +3624,7 @@ export class GameScene extends Phaser.Scene {
     if (!host) return
     this.remoteHeroes.forEach((rh) => {
       const inp = host.getInput(rh.netId)
-      const sp = (rh.getData('moveSpeed') as number) ?? 170
+      const sp = this.speedHero(rh)
       // Panel toko/job HOST tidak boleh membekukan hero orang lain. Dulu di
       // sini dicek `this.shopOpen` — itu UI host, jadi begitu host buka toko,
       // semua client langsung ketahan di tempat padahal mereka lagi jalan
@@ -3836,6 +3946,16 @@ export class GameScene extends Phaser.Scene {
           ch.destroy()
           return false
         })
+      } else if (e.kind === 'jaring') {
+        // Cuma yang kena; hero lain diurus posisinya lewat snapshot
+        if (e.id === this.myNetId) {
+          this.player.setData('jaringSampai', this.time.now + e.ms)
+          this.showFloatingText(this.player.x, this.player.y - 26, 'TERJERAT!', '#e8ecf4')
+          this.player.setTint(0xd8e4f0)
+          this.time.delayedCall(e.ms, () => {
+            if (this.player.active) this.player.clearTint()
+          })
+        }
       } else if (e.kind === 'names') {
         this.terapkanNamaNet(e.list)
       } else if (e.kind === 'coin') {

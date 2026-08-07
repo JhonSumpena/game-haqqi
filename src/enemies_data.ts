@@ -7,6 +7,8 @@
 // PENTING: `key` ikut dikirim lewat jaringan (lihat ZOMBIE_KEYS di net/types).
 // Urutan di sana JANGAN diubah — key baru cuma boleh ditambah di belakang.
 
+import type { TipeProyektil } from './art/projectiles'
+
 export type Tier = 'common' | 'elite' | 'mini' | 'boss'
 
 // Tema map — nentuin musuh apa yang muncul & siapa bossnya
@@ -90,6 +92,9 @@ export interface EnemySpec {
   atkType?: 'melee' | 'ranged'
   atkRange?: number
   atkCd?: number
+  // Rupa peluru. Dulu semua musuh ranged nembak bola putih yang sama, jadi
+  // pemain ga bisa bedain ancaman mana yang datang. Lihat art/projectiles.ts.
+  proyektil?: TipeProyektil
   // Kelakuan khusus — diproses di GameScene.updateZombies
   trait?: 'thief' | 'revive' | 'charge' | 'summon' | 'aoe' | 'web' | 'fly' | 'hop'
   art: ArtSpec
@@ -201,7 +206,7 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'tengkorak_pemanah', name: 'Tengkorak Pemanah', tier: 'common', tema: ['kuburan', 'goa'], weight: 2, minFloor: 4,
     hp: 3, speed: [50, 75], damage: 2, bodySize: 24, barW: 24, xp: 18, gold: [2, 4],
-    atkType: 'ranged', atkRange: 210, atkCd: 1200,
+    atkType: 'ranged', atkRange: 210, atkCd: 1200, proyektil: 'tulang',
     art: s('#e8e4d6', '#ff5a3c', 'zombi', 0.95, { fitur: ['tulang', 'busur'] }),
   },
 
@@ -214,13 +219,13 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'ghost_kunti', name: 'Kunti', tier: 'elite', tema: ['kampung', 'kuburan', 'hutan'], weight: 3, minFloor: 4,
     hp: 5, speed: [55, 85], damage: 2, bodySize: 26, barW: 26, xp: 26, gold: [3, 6], alpha: 0.92,
-    atkType: 'ranged', atkRange: 190, atkCd: 950,
+    atkType: 'ranged', atkRange: 190, atkCd: 950, proyektil: 'roh',
     art: s('#f2f2ea', '#e03a5a', 'hantu', 1.05, { fitur: ['rambutPanjang'] }),
   },
   {
     key: 'ghost_kuyang', name: 'Kuyang', tier: 'elite', tema: ['kampung', 'hutan'], weight: 2, minFloor: 5,
     hp: 4, speed: [75, 110], damage: 2, bodySize: 22, barW: 22, xp: 26, gold: [3, 6], alpha: 0.92,
-    atkType: 'ranged', atkRange: 170, atkCd: 850,
+    atkType: 'ranged', atkRange: 170, atkCd: 850, proyektil: 'darah',
     art: s('#d8b48c', '#ff3a3a', 'terbang', 0.8, { fitur: ['jeroan', 'rambutPanjang'] }),
   },
   {
@@ -232,13 +237,13 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'banaspati', name: 'Banaspati', tier: 'elite', tema: ['kuburan', 'goa', 'kota'], weight: 2, minFloor: 6,
     hp: 5, speed: [70, 100], damage: 3, bodySize: 26, barW: 26, xp: 32, gold: [4, 8], alpha: 0.95,
-    atkType: 'ranged', atkRange: 200, atkCd: 1050,
+    atkType: 'ranged', atkRange: 200, atkCd: 1050, proyektil: 'api',
     art: s('#ff7a2a', '#fff2a8', 'hantu', 1, { fitur: ['api'] }),
   },
   {
     key: 'laba_laba', name: 'Laba-laba Raksasa', tier: 'elite', tema: ['hutan', 'goa'], weight: 2, minFloor: 6,
     hp: 7, speed: [70, 100], damage: 2, bodySize: 30, barW: 30, xp: 30, gold: [3, 7],
-    trait: 'web', atkType: 'ranged', atkRange: 180, atkCd: 1400,
+    trait: 'web', atkType: 'ranged', atkRange: 180, atkCd: 1400, proyektil: 'jaring',
     art: s('#3a2f4a', '#ff5a5a', 'hewan', 1.05, { fitur: ['jaring', 'taring'] }),
   },
   {
@@ -276,7 +281,7 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'ular_mistis', name: 'Ular Mistis', tier: 'elite', tema: ['hutan', 'goa'], weight: 2, minFloor: 6,
     hp: 6, speed: [95, 130], damage: 3, bodySize: 24, barW: 24, xp: 30, gold: [3, 7],
-    atkType: 'ranged', atkRange: 175, atkCd: 1000,
+    atkType: 'ranged', atkRange: 175, atkCd: 1000, proyektil: 'bisa',
     art: s('#2f8a5a', '#ffe066', 'hewan', 0.9, { fitur: ['ekor'] }),
   },
   {
@@ -301,7 +306,7 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'laba_laba_ratu', name: 'Ratu Laba-laba', tier: 'mini', tema: ['goa', 'kuburan', 'kota'], weight: 1, minFloor: 6,
     hp: 26, speed: [65, 90], damage: 4, bodySize: 40, barW: 44, xp: 76, gold: [11, 19],
-    trait: 'web', atkType: 'ranged', atkRange: 200, atkCd: 1200,
+    trait: 'web', atkType: 'ranged', atkRange: 200, atkCd: 1200, proyektil: 'jaring',
     art: s('#3a2a4f', '#ff4d6a', 'hewan', 1.35, { fitur: ['jaring', 'taring', 'mahkota'] }),
   },
 
@@ -315,7 +320,7 @@ export const ENEMIES: EnemySpec[] = [
   {
     key: 'boss_kunti', name: 'KUNTILANAK', tier: 'boss', tema: ['kuburan'], weight: 1, minFloor: 0,
     hp: 55, speed: [70, 70], damage: 4, bodySize: 52, barW: 200, xp: 90, gold: [20, 30], alpha: 0.95,
-    atkType: 'ranged', atkRange: 240, atkCd: 800,
+    atkType: 'ranged', atkRange: 240, atkCd: 800, proyektil: 'roh',
     art: s('#f4f4ec', '#e03a5a', 'hantu', 1, { fitur: ['rambutPanjang', 'mahkota'] }),
   },
   {

@@ -71,6 +71,11 @@ export type NetEvent =
   // yang join), bukan tiap snapshot — client butuh ini buat label di atas
   // hero, dan snapshot cuma bawa heroId yang bisa kembar antar pemain.
   | { kind: 'names'; list: [number, string][] }
+  // Hero kena jaring laba-laba -> melambat sampai `ms` milidetik ke depan.
+  // WAJIB dikirim: efek lambat dihitung host, tapi client memprediksi
+  // geraknya sendiri. Kalau client ga ikut melambat, dua sisi langsung
+  // beda kecepatan dan hero-nya balik kerasa "ketahan".
+  | { kind: 'jaring'; id: number; ms: number }
 
 export type NetMsg =
   // client -> host

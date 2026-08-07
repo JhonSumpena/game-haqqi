@@ -7,6 +7,7 @@ import { generateBaseHeroAtlases, generateHeroPortrait, drawArmorIconTorso, ARMO
 import { generateWeaponTextures, generateWeaponIcons, generateArmorIcons } from '../art/weapons'
 import { generateItemTextures, generateCoinTexture } from '../items'
 import { generateIcons, iconKey, ICON } from '../art/icons'
+import { generateProjectileTextures } from '../art/projectiles'
 import { generateRoadTextures } from '../road'
 
 export class BootScene extends Phaser.Scene {
@@ -69,6 +70,8 @@ export class BootScene extends Phaser.Scene {
     generateRoadTextures(this)
     // Ikon UI pixel — pengganti emoji di seluruh menu & panel
     generateIcons(this)
+    // Peluru musuh ranged — beda rupa per jenis musuh
+    generateProjectileTextures(this)
 
     // Loading screen singkat
     const { width, height } = this.scale
