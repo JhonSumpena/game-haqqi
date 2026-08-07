@@ -114,6 +114,11 @@ export class GameScene extends Phaser.Scene {
   private hudXpBar!: Phaser.GameObjects.Graphics
   private hudGoldText!: Phaser.GameObjects.Text
   private hudBar = { x: 0, y: 0, w: 0, h: 0 }
+  // Baris ikon efek di bawah panel HUD. Sprite-nya dipakai ulang (ga
+  // dibikin-hancurin tiap frame) — bikin objek tiap frame di Phaser bikin
+  // GC bekerja terus dan frame-nya nyendat.
+  private slotEfek: { ikon: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics }[] = []
+  private hudEfekY = 0
   // Progresi RPG
   private xp = 0
   private level = 1
@@ -265,8 +270,13 @@ export class GameScene extends Phaser.Scene {
     this.chests = []
 
     const location = LOCATIONS[this.chapter]
-    const cssH = this.scale.displaySize.height || 1
-    this.uiScale = this.scale.height / cssH
+    // Fallback-nya WAJIB this.scale.height, bukan 1. Kalau displaySize belum
+    // kehitung (bisa kejadian pas scene dimulai sebelum layout kanvas beres),
+    // `|| 1` bikin uiScale = tinggi layar penuh — pernah keluar 810, dan
+    // seluruh HUD terlempar ke koordinat belasan ribu alias hilang dari layar.
+    // Dengan fallback ini rasionya jadi 1: ukuran normal, bukan ngaco.
+    const cssH = this.scale.displaySize.height || this.scale.height || 1
+    this.uiScale = Phaser.Math.Clamp(this.scale.height / cssH, 0.5, 4)
 
     // Adventure mode → generate map procedural (Ciracas theme), tutorial → static Jagakarsa
     if (this.mode === 'adventure') {
@@ -1982,6 +1992,23 @@ export class GameScene extends Phaser.Scene {
     // Fill HP (digambar ulang tiap frame)
     this.hudHpBar = this.add.graphics().setScrollFactor(0).setDepth(96)
 
+    // ===== Baris ikon efek =====
+    // Ditaruh persis di bawah panel HUD. Maksimal 6 slot — lebih dari itu
+    // barisnya lebih panjang dari panelnya sendiri dan malah berantakan.
+    this.hudEfekY = y + panelH + 8 * s
+    this.slotEfek = []
+    for (let i = 0; i < 6; i++) {
+      const sx = x + 6 * s + i * 26 * s
+      const ikon = this.add
+        .image(sx + 10 * s, this.hudEfekY + 10 * s, iconKey('efek_jaring'))
+        .setScrollFactor(0)
+        .setDepth(97)
+        .setScale((20 * s) / ICON)
+        .setVisible(false)
+      const bar = this.add.graphics().setScrollFactor(0).setDepth(97).setVisible(false)
+      this.slotEfek.push({ ikon, bar })
+    }
+
     // Slot weapon icon
     const iconX = this.hudBar.x
     const iconY = this.hudBar.y + this.hudBar.h + 8 * s
@@ -2048,6 +2075,41 @@ export class GameScene extends Phaser.Scene {
 
   // Gambar ulang HP bar utama (warna berubah: hijau → kuning → merah)
   // Pakai _hudHpDisplay — nilai lerp, jadi bar drain halus ga lompat
+  // Gambar baris efek: ikon + sisa durasi. Debuff dikasih bingkai merah,
+  // buff hijau — jadi bahaya kebaca duluan tanpa perlu baca namanya.
+  private updateHudEfek() {
+    const s = this.uiScale
+    const kantong = (this.player?.getData('efek') as KantongEfek) ?? {}
+    const aktif = efekAktif(kantong, this.time.now)
+    // Debuff dulu — yang bahaya harus kelihatan paling kiri
+    aktif.sort((a, b) => Number(EFEK[a].buff) - Number(EFEK[b].buff))
+
+    this.slotEfek.forEach((slot, i) => {
+      const id = aktif[i]
+      if (!id) {
+        slot.ikon.setVisible(false)
+        slot.bar.setVisible(false).clear()
+        return
+      }
+      const spec = EFEK[id]
+      const sisa = Math.max(0, (kantong[id] ?? 0) - this.time.now)
+      const rasio = Phaser.Math.Clamp(sisa / spec.durasiDefault, 0, 1)
+      const x = 10 * s + 6 * s + i * 26 * s
+      const yTop = this.hudEfekY
+
+      slot.ikon.setTexture(iconKey(`efek_${id}`)).setVisible(true)
+      slot.bar.setVisible(true).clear()
+      // Kotak latar + bingkai warna sesuai jenis
+      slot.bar.fillStyle(0x0f0f1a, 0.82)
+      slot.bar.fillRoundedRect(x, yTop, 20 * s, 20 * s, 5)
+      slot.bar.lineStyle(1.5, spec.buff ? 0x5ada6a : 0xff6b6b, 0.9)
+      slot.bar.strokeRoundedRect(x, yTop, 20 * s, 20 * s, 5)
+      // Sisa durasi — batang tipis di bawah ikon
+      slot.bar.fillStyle(Number(spec.warna.replace('#', '0x')), 1)
+      slot.bar.fillRect(x + 2 * s, yTop + 21 * s, (16 * s) * rasio, 2.5 * s)
+    })
+  }
+
   private updateHudHp() {
     const actual = Phaser.Math.Clamp(this.player.hp / this.player.maxHp, 0, 1)
     // Lerp display → actual (cepet kena damage, pelan pas regen — natural)
@@ -4132,6 +4194,7 @@ export class GameScene extends Phaser.Scene {
     this.tickEfekHero()
     this.segarkanBuffPerlengkapan()
     this.updateWarnaEfek()
+    this.updateHudEfek()
     this.updateHeroes()
 
     // HUD HP bar sinkron tiap frame

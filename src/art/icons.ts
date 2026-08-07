@@ -239,6 +239,103 @@ const IKON: Record<string, Gambar> = {
     px(c, 6, 3, 4, 2, t.dark)
     px(c, 5, 7, 2, 4, t.light)
   },
+  // ---- Ikon efek status (buff & debuff) ----
+  // Bentuknya dibedain tegas, bukan cuma warna — di baris HUD ukurannya
+  // kecil, kalau cuma beda warna susah dibedain sekilas apalagi pas ramai.
+  efek_jaring: (c) => {
+    const t = tone('#e8ecf4')
+    ovalPx(c, 8, 8, 7, 7, t.dark)
+    ovalPx(c, 8, 8, 5, 5, t.base)
+    c.fillStyle = '#ffffff'
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3
+      for (let r = 2; r < 8; r++) c.fillRect(Math.round(8 + Math.cos(a) * r), Math.round(8 + Math.sin(a) * r), 1, 1)
+    }
+  },
+  efek_racun: (c) => {
+    // Tengkorak kecil di atas gelembung — racun
+    const h = tone('#5fc46a')
+    ovalPx(c, 8, 10, 6, 5, h.out)
+    ovalPx(c, 8, 10, 5, 4, h.base)
+    ovalPx(c, 5, 4, 2, 2, h.base)
+    ovalPx(c, 11, 3, 2, 2, h.base)
+    px(c, 6, 9, 2, 2, '#1e3a22')
+    px(c, 9, 9, 2, 2, '#1e3a22')
+    px(c, 7, 12, 3, 1, '#1e3a22')
+  },
+  efek_bakar: (c) => {
+    const w = ['#ff5a1a', '#ff9a2a', '#ffe066']
+    for (let i = 0; i < 3; i++) ovalPx(c, 8, 11 - i * 2, 6 - i * 1.5, 5 - i, w[i])
+    px(c, 7, 2, 2, 3, '#ffe066')
+  },
+  efek_lemah: (c) => {
+    // Panah turun — kekuatan berkurang
+    const t = tone('#c9a7ff')
+    px(c, 7, 2, 3, 8, t.base)
+    garis(c, 3, 8, 8, 13, 2, t.base)
+    garis(c, 13, 8, 8, 13, 2, t.base)
+    px(c, 6, 1, 5, 1, t.light)
+  },
+  efek_gemetar: (c) => {
+    // Garis zigzag — gerakan tersendat
+    const t = tone('#ffd93d')
+    for (let i = 0; i < 4; i++) {
+      px(c, 2 + i * 3, 5 + (i % 2) * 4, 3, 3, t.base)
+      px(c, 2 + i * 3, 5 + (i % 2) * 4, 2, 1, t.light)
+    }
+  },
+  efek_kenyang: (c) => {
+    // Hati — pemulihan
+    const t = tone('#7ed957')
+    ovalPx(c, 5, 6, 4, 4, t.out)
+    ovalPx(c, 11, 6, 4, 4, t.out)
+    ovalPx(c, 5, 6, 3, 3, t.base)
+    ovalPx(c, 11, 6, 3, 3, t.base)
+    c.fillStyle = t.out
+    for (let i = 0; i < 8; i++) c.fillRect(2 + i, 8 + i, 12 - i * 2, 1)
+    c.fillStyle = t.base
+    for (let i = 0; i < 7; i++) c.fillRect(3 + i, 8 + i, 10 - i * 2, 1)
+    px(c, 4, 5, 2, 2, t.light)
+  },
+  efek_gesit: (c) => {
+    // Dua chevron menghadap kanan + garis laju di belakangnya.
+    // Versi pertama (gumpalan + dua strip) ga kebaca apa-apa di ukuran HUD.
+    const t = tone('#5ad0ff')
+    for (const dx of [0, 5]) {
+      garis(c, 6 + dx, 2, 11 + dx, 8, 2, t.out)
+      garis(c, 11 + dx, 8, 6 + dx, 14, 2, t.out)
+      garis(c, 6 + dx, 3, 10 + dx, 8, 2, t.base)
+      garis(c, 10 + dx, 8, 6 + dx, 13, 2, t.base)
+    }
+    px(c, 0, 5, 5, 2, t.light)
+    px(c, 0, 9, 4, 2, t.light)
+  },
+  efek_garang: (c) => {
+    // Panah naik — kekuatan bertambah
+    const t = tone('#ff6b6b')
+    px(c, 7, 6, 3, 8, t.base)
+    garis(c, 3, 7, 8, 2, 2, t.base)
+    garis(c, 13, 7, 8, 2, 2, t.base)
+    px(c, 6, 13, 5, 1, t.dark)
+  },
+  efek_tameng: (c) => {
+    const b = tone('#8fa8ff')
+    c.fillStyle = b.out
+    for (let y = 0; y < 14; y++) {
+      const t = y / 13
+      const w = Math.round(6 * (1 - t * t * 0.9))
+      c.fillRect(8 - w, 1 + y, w * 2, 1)
+    }
+    c.fillStyle = b.base
+    for (let y = 1; y < 12; y++) {
+      const t = y / 12
+      const w = Math.round(5 * (1 - t * t * 0.9))
+      c.fillRect(8 - w, 2 + y, w * 2, 1)
+    }
+    px(c, 6, 5, 4, 2, b.light)
+    px(c, 7, 4, 2, 5, b.light)
+  },
+
   sword: (c) => {
     const b = tone('#d8dce4')
     garis(c, 3, 13, 11, 3, 2, b.out)
