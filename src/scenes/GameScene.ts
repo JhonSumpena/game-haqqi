@@ -2245,16 +2245,24 @@ export class GameScene extends Phaser.Scene {
     // (bonus tier + pengali floor 10%) dan hasilnya melenceng di dua ujung:
     // floor awal musuh mati SEKALI pukul, floor dalam butuh 10 pukulan.
     //
-    // Sekarang satu rumus linear per kedalaman, dikali bobot tier. Angkanya
-    // dicek pakai simulasi hits-to-kill / hits-to-die lintas floor 1-60:
-    //   common 3-4 pukulan | elite 5-6 | mini 14-19 | boss 29-49
-    //   hero mati setelah kena 14x (floor awal) turun ke 10x (floor dalam)
+    // Sekarang satu rumus linear per kedalaman, dikali bobot tier.
+    //
+    // Konstanta dasarnya kecil (8) dan pertumbuhan per-lantai yang gede (3.56)
+    // — bukan sebaliknya. Versi sebelumnya pakai dasar 34 dan itu bikin lantai
+    // awal brutal buat build lemah: simulasinya cuma nguji Fighter (damage 10),
+    // padahal Archer level 1 cuma damage 3 alias 14 pukulan per zombie biasa.
+    // Yang bikin lantai dalam terasa berat mestinya kedalaman, bukan pajak
+    // rata yang paling nyakitin justru pemain baru.
+    //
+    // Dicek lintas 9 kombinasi hero x job, floor 1-60:
+    //   common 2-5 pukulan | elite 3-9 | mini 7-20 | boss 12-31
+    //   hero mati setelah kena 19x (floor awal) turun ke 9x (floor dalam)
     // Jadi tekanannya naik pelan, bukan datar (monoton) dan bukan meledak.
     const bobotTier = spec.tier === 'common' ? 1 : spec.tier === 'elite' ? 1.8 : spec.tier === 'mini' ? 4 : 6
-    z.hp = Math.round((spec.hp * 2 + 34 + kedalaman * 3.4) * bobotTier)
+    z.hp = Math.round((spec.hp * 2 + 8 + kedalaman * 3.56) * bobotTier)
     z.maxHp = z.hp
     z.speed = Phaser.Math.Between(spec.speed[0], spec.speed[1])
-    z.damage = spec.damage + 1 + Math.round(kedalaman * 0.85)
+    z.damage = spec.damage + Math.round(kedalaman * 0.9)
     z.xp = spec.xp
     z.gold = Phaser.Math.Between(spec.gold[0], spec.gold[1])
     z.setData('atkType', spec.atkType ?? 'melee')

@@ -409,7 +409,16 @@ export class MenuScene extends Phaser.Scene {
       const startBtn = makeBtn('MULAI ADVENTURE', height * 0.86, width * 0.7, 0x8e44ad, 0xd9a0ff, undefined, 'sword')
       startBtn.t.setDepth(22)
       startBtn.t.on('pointerdown', () => {
-        // Simpan pilihan ke save — merge dengan save lama
+        // ===== MULAI DARI AWAL = beneran dari awal =====
+        // Dulu di sini seluruh save lama di-merge (`...base`) dan cuma `floor`
+        // yang direset. Akibatnya "mulai dari awal" tetap bawa level, XP,
+        // gold, stat, senjata, dan armor — pemain mulai lagi di lantai 1
+        // dengan hero level 30.
+        //
+        // Yang DIRESET: progres satu ronde (level/XP/gold/stat/senjata/armor).
+        // Yang DIPERTAHANKAN: progres story (`chapter`) — mulai ulang
+        // adventure ga boleh ngehapus cerita — plus hero terbuka & kosmetik
+        // yang udah dibeli, karena itu milik permanen, bukan progres ronde.
         const base: SaveData = save ?? {
           chapter: 0,
           weaponId: 'stick',
@@ -417,7 +426,18 @@ export class MenuScene extends Phaser.Scene {
           unlockedHeroes: ['haqi'],
         }
         saveGame({
-          ...base,
+          chapter: base.chapter ?? 0,
+          unlockedHeroes: base.unlockedHeroes ?? ['haqi'],
+          ownedCosmetics: base.ownedCosmetics ?? [],
+          cosmeticId: base.cosmeticId ?? 'none',
+          hp: 5,
+          level: 1,
+          xp: 0,
+          gold: 0,
+          statPoints: 0,
+          stats: { str: 0, agi: 0, luck: 0, vit: 0 },
+          weaponId: 'stick',
+          armorId: 'none',
           mode: 'adventure',
           floor: 1,
           adventureHero: selectedHero,
