@@ -474,7 +474,14 @@ export class MenuScene extends Phaser.Scene {
     }
 
     const adaStory = !!save && (save.chapter ?? 0) > 0
-    const adaAdventure = !!save && save.mode === 'adventure' && (save.floor ?? 0) > 1
+    // Sengaja TIDAK ngecek save.mode. `mode` cuma nyimpan mode yang TERAKHIR
+    // dimainkan, jadi begitu pemain nyoba story sekali, progres adventure-nya
+    // langsung kelihatan hilang dari menu padahal floor-nya masih tersimpan.
+    // `floor` cuma pernah diisi mode adventure, jadi itu penanda yang benar.
+    //
+    // Batasnya >= 1, bukan > 1: pemain yang masih di lantai 1 pun harus bisa
+    // buka pemilih karakter buat ganti hero/job atau mulai ulang.
+    const adaAdventure = !!save && (save.floor ?? 0) >= 1
 
     // --- STORY ---
     const yStory = height * 0.36
@@ -515,11 +522,13 @@ export class MenuScene extends Phaser.Scene {
       MusicManager.stop(this)
       this.scene.start('Game')
     })
-    if (adaAdventure) {
-      // Adventure "mulai dari awal" TIDAK menghapus save story — cuma
-      // nge-reset progres adventure-nya lewat pemilih karakter (yang emang
-      // nyetel floor balik ke 1)
-      linkUlang(yAdv + height * 0.075, 'mulai dari awal', () => showAdventurePicker())
+    // Tautan ini SELALU ada selama ada save — bukan cuma waktu progresnya
+    // dalam. Selain buat mulai ulang, ini satu-satunya jalan ke pemilih
+    // karakter; tanpa itu pemain yang udah jalan ga bisa ganti hero/job lagi.
+    // Adventure "mulai dari awal" ga menghapus save story — pemilih karakter
+    // cuma nyetel floor balik ke 1.
+    if (save) {
+      linkUlang(yAdv + height * 0.075, 'ganti karakter / mulai dari awal', () => showAdventurePicker())
     }
 
     // --- MABAR ---
